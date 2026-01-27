@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Words Collector",
+  "version": "0.1.0",
+  "description": "收藏网页中选中的单词/句子，自动翻译并在页面下划线标记，悬停查看释义。",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "<all_urls>",
+    "https://api.mymemory.translated.net/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Words Collector",
+    "default_popup": "popup.html"
+  },
+  "options_page": "manager.html",
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["contentScript.js"],
+      "css": ["contentStyle.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}
+

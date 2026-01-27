@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Words Collector 管理后台</title>
+    <link rel="stylesheet" href="manager.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">Words Collector</div>
+      <div class="tools">
+        <input id="q" class="input" placeholder="搜索（文本/翻译/URL）" />
+        <select id="kind" class="select">
+          <option value="all">全部</option>
+          <option value="word">单词</option>
+          <option value="sentence">句子</option>
+        </select>
+        <button id="refresh" class="btn" type="button">刷新</button>
+        <button id="export" class="btn" type="button">导出</button>
+      </div>
+    </header>
+
+    <main class="main">
+      <div id="meta" class="meta"></div>
+      <table class="table">
+        <thead>
+          <tr>
+            <th style="width: 140px">类型</th>
+            <th>文本</th>
+            <th>翻译</th>
+            <th style="width: 320px">来源</th>
+            <th style="width: 180px">时间</th>
+            <th style="width: 110px">操作</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div class="footer">
+        <button id="loadMore" class="btn" type="button">加载更多</button>
+        <div id="status" class="status"></div>
+      </div>
+    </main>
+
+    <script src="manager.js"></script>
+  </body>
+</html>
+
