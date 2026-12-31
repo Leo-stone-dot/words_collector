@@ -565,3 +565,144 @@ test("回归：#vocab-test 刷新不再重复弹出、派生熟词与导航按�
   await expect(app.manager.locator('#encounterList .encounter-item[data-lemma="obfuscation"]')).toHaveCount(0);
   await expect(list).toHaveCount(0);
 });
+
+test("遇见统计并发不丢页、超过 50 页仍准确，且门槛调整不删除历史", async ({ app }) => {
+  await app.send({
+    type: "UPDATE_SETTINGS",
+    settings: { autoRecommendEnabled: true, recommendThreshold: 4000, minEncounters: 2 }
+  });
+
+  const analyze = (word, pageUrl) => app.send({
+    type: "ANALYZE_PAGE_WORDS",
+    pageUrl,
+    pageTitle: "统计测试",
+    words: [{ word, context: "context for " + word }]
+  });
+  const getEncounter = async (lemma) => {
+    const res = await app.send({ type: "LIST_ENCOUNTERS", minPages: 1, limit: 100 });
+    expect(res.ok).toBe(true);
+    return res.items.find((item) => item.lemma === lemma);
+  };
+
+  const firstTwo = await Promise.all([
+    analyze("ephemeral", "https://example.com/concurrent-a"),
+    analyze("ephemeral", "https://example.com/concurrent-b")
+  ]);
+  const ephemeral = await getEncounter("ephemeral");
+  expect(ephemeral.pageCount).toBe(2);
+  expect(ephemeral.pageKeys).toHaveLength(2);
+  expect(firstTwo.some((res) => res.recommendations?.[0]?.pageCount === 2)).toBe(true);
+
+  await analyze("ubiquitous", "https://example.com/seed");
+  await Promise.all(Array.from({ length: 16 }, (_, i) =>
+    analyze("ubiquitous", "https://example.com/parallel/" + i)
+  ));
+  const ubiquitous = await getEncounter("ubiquitous");
+  expect(ubiquitous.pageCount).toBe(17);
+  expect(ubiquitous.pageKeys).toHaveLength(17);
+
+  for (let i = 0; i < 52; i++) {
+    await analyze("serendipity", "https://example.com/cap/" + i);
+  }
+  const serendipity = await getEncounter("serendipity");
+  expect(serendipity.pageCount).toBe(52);
+  expect(serendipity.pageKeys).toHaveLength(52);
+
+  await analyze("magnanimous", "https://example.com/threshold");
+  expect((await getEncounter("magnanimous")).pageCount).toBe(1);
+  await app.send({ type: "UPDATE_SETTINGS", settings: { recommendThreshold: 19000 } });
+  expect(await getEncounter("magnanimous")).toBeUndefined();
+  await app.send({ type: "UPDATE_SETTINGS", settings: { recommendThreshold: 4000 } });
+  expect((await getEncounter("magnanimous")).pageCount).toBe(1);
+
+  await analyze("esoteric", "https://example.com/query?a=1");
+  await analyze("esoteric", "https://example.com/query?a=2");
+  const esoteric = await getEncounter("esoteric");
+  expect(esoteric.pageCount).toBe(2);
+  expect(esoteric.pageKeys).toHaveLength(2);
+});
+
+test("词表外的普通英文词也会进入超纲推荐", async ({ app }) => {
+  await app.send({
+    type: "UPDATE_SETTINGS",
+    settings: { autoRecommendEnabled: true, recommendThreshold: 4000, minEncounters: 1 }
+  });
+  const page = await app.visit(
+    "/out-of-vocabulary",
+    "<main><p>A laconic, quixotic, recalcitrant response.</p></main>"
+  );
+  await expect(page.locator(".wc-auto-mark")).toHaveText(["laconic", "quixotic", "recalcitrant"]);
+
+  const res = await app.send({ type: "LIST_ENCOUNTERS", minPages: 1, limit: 20 });
+  expect(res.items.map((item) => item.lemma).sort()).toEqual(["laconic", "quixotic", "recalcitrant"]);
+});
+
+test("跨标签页同步新标记，顶层页面的 iframe 不重复计算页数", async ({ app }) => {
+  await app.send({
+    type: "UPDATE_SETTINGS",
+    settings: { autoRecommendEnabled: true, recommendThreshold: 4000, minEncounters: 2 }
+  });
+
+  const p1 = await app.visit("/sync-1", "<main><p>An ephemeral moment.</p></main>");
+  await expect(p1.locator(".wc-auto-mark")).toHaveCount(0);
+  const p2 = await app.visit("/sync-2", "<main><p>Another ephemeral moment.</p></main>");
+  await expect(p2.locator(".wc-auto-mark")).toHaveCount(1);
+  await p1.bringToFront();
+  await expect(p1.locator(".wc-auto-mark")).toHaveCount(1);
+
+  const framePage = await app.visit("/frame-doc", "<p>ephemeral inside a frame</p>");
+  await framePage.close();
+  await app.visit(
+    "/top-with-frame",
+    '<main><p>ephemeral in the top document</p></main><iframe src="' + app.origin + '/frame-doc"></iframe>'
+  );
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  const res = await app.send({ type: "LIST_ENCOUNTERS", minPages: 1, limit: 20 });
+  const frameEncounter = res.items.find((item) => item.lemma === "ephemeral");
+  // p1/p2 are two earlier top-level pages; the top document and iframe share
+  // the third top-level URL and therefore must not add two more pages.
+  expect(frameEncounter.pageCount).toBe(3);
+  expect(frameEncounter.pageKeys).toHaveLength(3);
+});
+
+test("词汇量结果先预览，点击应用才保存，空答案会被拒绝", async ({ app }) => {
+  await app.manager.reload();
+  const completeTest = async () => {
+    const pseudoSlots = new Set([5, 11, 17, 22, 28, 33]);
+    for (let i = 0; i < 36; i++) {
+      if (pseudoSlots.has(i)) {
+        await app.manager.locator("#vocabAnsUnknown").click();
+      } else if (i % 3 === 0) {
+        await app.manager.locator("#vocabAnsKnown").click();
+      } else if (i % 3 === 1) {
+        await app.manager.locator("#vocabAnsVague").click();
+      } else {
+        await app.manager.locator("#vocabAnsUnknown").click();
+      }
+    }
+    await expect(app.manager.locator("#vocabTestResult")).toBeVisible();
+  };
+
+  const invalid = await app.send({ type: "SUBMIT_VOCAB_TEST", answers: [], apply: true });
+  expect(invalid.ok).toBe(false);
+
+  await app.manager.locator("#openVocabTest").click();
+  await completeTest();
+  let settings = (await app.send({ type: "GET_SETTINGS" })).settings;
+  expect(settings.vocabSize).toBe(0);
+  expect(settings.autoRecommendEnabled).toBe(false);
+
+  await app.manager.locator("#vocabTestClose").click();
+  settings = (await app.send({ type: "GET_SETTINGS" })).settings;
+  expect(settings.vocabSize).toBe(0);
+  expect(settings.autoRecommendEnabled).toBe(false);
+
+  await app.manager.locator("#openVocabTest").click();
+  await completeTest();
+  await app.manager.locator("#vocabEnableAuto").uncheck();
+  await app.manager.locator("#vocabApplyBtn").click();
+  await expect(app.manager.locator("#vocabTestDialog")).toBeHidden();
+  settings = (await app.send({ type: "GET_SETTINGS" })).settings;
+  expect(settings.vocabSize).toBeGreaterThanOrEqual(500);
+  expect(settings.autoRecommendEnabled).toBe(false);
+});

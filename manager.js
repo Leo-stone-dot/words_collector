@@ -1379,7 +1379,8 @@ async function answerVocabQuestion(choice) {
     const res = await sendMessage({
       type: "SUBMIT_VOCAB_TEST",
       answers: _vocabHistory,
-      enableAutoRecommend: true
+      enableAutoRecommend: true,
+      apply: false
     });
     if (!res?.ok) {
       setStatus(res?.error || "计算词汇量失败");
@@ -1390,7 +1391,7 @@ async function answerVocabQuestion(choice) {
     _vocabLastResult = r;
     renderVocabProfile(res.settings);
 
-    $("vocabResultNumber").textContent = `约 ${r.estimatedVocab.toLocaleString()} ± ${r.margin.toLocaleString()} 词`;
+    $("vocabResultNumber").textContent = `约 ${r.estimatedVocab.toLocaleString()} 词 · 参考误差 ±${r.margin.toLocaleString()}`;
     $("vocabResultLevel").textContent = r.levelLabel;
     $("vocabResultThreshold").textContent = `建议网页标词起点：第 ${r.recommendThreshold.toLocaleString()} 词起（已保留 12% 模糊区缓冲）`;
 
@@ -1403,7 +1404,7 @@ async function answerVocabQuestion(choice) {
       .map(
         (b) => `
       <div class="vb-row">
-        <span class="vb-label">${escapeHtml(b.label)}</span>
+        <span class="vb-label">${escapeHtml(b.label)} · ${b.tested ? `${b.tested} 题` : "曲线推定"}</span>
         <div class="vb-track"><div class="vb-fill${b.estimated ? " vb-fill-est" : ""}" style="width:${b.ratio}%"></div></div>
         <span class="vb-val">${b.ratio}%${b.estimated ? "*" : ""}</span>
       </div>`
@@ -1471,14 +1472,36 @@ $("vocabCollectUnknowns").addEventListener("click", async () => {
 
 $("vocabApplyBtn").addEventListener("click", async () => {
   const enable = $("vocabEnableAuto").checked;
-  const res = await sendMessage({ type: "UPDATE_SETTINGS", settings: { autoRecommendEnabled: enable } });
-  if (res?.ok) renderVocabProfile(res.settings);
-  $("vocabTestDialog").close();
-  setStatus(
-    enable
-      ? `已设置词汇量基准（约 ${_vocabLastResult?.estimatedVocab?.toLocaleString() || ""} 词）并开启智能生词推荐！`
-      : "已保存词汇量评估结果。"
-  );
+  const btn = $("vocabApplyBtn");
+  btn.disabled = true;
+  try {
+    let settings;
+    if (_vocabLastResult && _vocabHistory.length) {
+      const res = await sendMessage({
+        type: "SUBMIT_VOCAB_TEST",
+        answers: _vocabHistory,
+        enableAutoRecommend: enable,
+        apply: true
+      });
+      if (!res?.ok) throw new Error(res?.error || "保存词汇量结果失败");
+      settings = res.settings;
+    } else {
+      const res = await sendMessage({ type: "UPDATE_SETTINGS", settings: { autoRecommendEnabled: enable } });
+      if (!res?.ok) throw new Error(res?.error || "保存设置失败");
+      settings = res.settings;
+    }
+    renderVocabProfile(settings);
+    $("vocabTestDialog").close();
+    setStatus(
+      enable
+        ? `已设置词汇量基准（约 ${_vocabLastResult?.estimatedVocab?.toLocaleString() || ""} 词）并开启智能生词推荐！`
+        : "已保存词汇量评估结果。"
+    );
+  } catch (error) {
+    setStatus(String(error?.message || error));
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 $("vocabTestDialog").addEventListener("keydown", (e) => {
@@ -1500,6 +1523,8 @@ $("vocabTestDialog").addEventListener("keydown", (e) => {
 
 // ---- External sync & Hash deep-linking ----
 
+let _encounterRefreshTimer = 0;
+
 chrome.storage?.onChanged?.addListener((changes, area) => {
   if (area === "local" && changes.wcEntriesRevision && !_retranslateRunning) {
     window.clearTimeout(_externalRefreshTimer);
@@ -1510,7 +1535,30 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
       }
     }, 200);
   }
+  if (area === "local" && changes.wcEncountersRevision) {
+    window.clearTimeout(_encounterRefreshTimer);
+    _encounterRefreshTimer = window.setTimeout(() => {
+      if (_activeView === "encounters") {
+        loadVocabProfileAndEncounters().catch(() => {});
+      } else {
+        refreshEncounterBadge().catch(() => {});
+      }
+    }, 200);
+  }
 });
+
+async function refreshEncounterBadge() {
+  const res = await sendMessage({ type: "LIST_ENCOUNTERS", limit: 1, minPages: 1 });
+  if (!res?.ok) return;
+  const badge = $("encounterTabCount");
+  if (res.total > 0) {
+    badge.textContent = String(res.total);
+    badge.hidden = false;
+  } else {
+    badge.textContent = "";
+    badge.hidden = true;
+  }
+}
 
 chrome.runtime?.onMessage?.addListener((msg) => {
   if (msg?.type === "_WC_TRANSLATOR_READY") {
@@ -1535,12 +1583,4 @@ window.addEventListener("hashchange", applyHashFilter);
 applyHashFilter();
 load({ reset: true }).catch((e) => setStatus(String(e?.message || e)));
 refreshModelBanner().catch(() => {});
-// Load encounter tab count badge
-sendMessage({ type: "LIST_ENCOUNTERS", limit: 1, minPages: 1 })
-  .then((res) => {
-    if (res?.ok && res.total > 0) {
-      $("encounterTabCount").textContent = String(res.total);
-      $("encounterTabCount").hidden = false;
-    }
-  })
-  .catch(() => {});
+refreshEncounterBadge().catch(() => {});

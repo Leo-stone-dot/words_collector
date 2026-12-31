@@ -1961,8 +1961,12 @@
   }
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && (changes.wcEntriesRevision || changes.wcSettings)) {
+    if (area !== "local") return;
+    if (changes.wcEntriesRevision || changes.wcSettings) {
       requestRefresh();
+    }
+    if (changes.wcEncountersRevision) {
+      scheduleAutoRecommendScan();
     }
   });
   window.addEventListener("pageshow", () => requestRefresh());

@@ -11,6 +11,7 @@ for (let i = 0; i < FREQ_LIST.length; i++) {
 }
 
 export const TOTAL_FREQ_WORDS = FREQ_LIST.length;
+export const UNKNOWN_WORD_RANK = 22000;
 
 const IRREGULAR_LEMMAS = new Map([
   ["am", "be"], ["is", "be"], ["are", "be"], ["was", "be"], ["were", "be"], ["been", "be"], ["being", "be"],
@@ -49,8 +50,6 @@ const IRREGULAR_LEMMAS = new Map([
   ["won", "win"], ["lost", "lose"], ["met", "meet"], ["sat", "sit"], ["set", "set"],
   ["led", "lead"], ["fed", "feed"], ["fled", "flee"], ["bled", "bleed"], ["bred", "breed"]
 ]);
-
-const ACADEMIC_SUFFIX_RE = /(?:tion|sion|ment|ness|ity|ous|ive|able|ible|ical|ize|ise|ate|ify|ary|ory|ery|ance|ence|ship|ward|less|ful)$/;
 
 const TRANSPARENT_PREFIXES = [
   "un", "re", "non", "pre", "post", "sub", "over", "under",
@@ -218,14 +217,10 @@ export function analyzeEnglishWord(rawWord) {
     return { lemma: bestLemma, rank: bestRank, inDict: true };
   }
 
-  if (
-    lower.length >= 6 &&
-    lower.length <= 18 &&
-    /[aeiouy]/.test(lower) &&
-    !/(.)\1\1/.test(lower) &&
-    ACADEMIC_SUFFIX_RE.test(lower)
-  ) {
-    return { lemma: lower, rank: 22000, inDict: false };
+  // The frequency list is finite. A plausible English word outside it is rarer
+  // than the last listed word, not rank 0 (which means "not a word").
+  if (lower.length >= 4 && /[aeiouy]/.test(lower) && !/(.)\1\1/.test(lower)) {
+    return { lemma: lower, rank: UNKNOWN_WORD_RANK, inDict: false };
   }
 
   return { lemma: lower, rank: 0, inDict: false };
@@ -424,7 +419,10 @@ export function scoreAdaptiveTest(answers = []) {
 
   let confidence = "高";
   let confidenceNote = `拟词校验 ${pseudoCorrect}/${pseudoTotal} 全部识破，自评非常扎实，估算误差小。`;
-  if (falseAlarmRate > 0.3) {
+  if (!realAnswers.length || pseudoTotal === 0) {
+    confidence = "偏低";
+    confidenceNote = "本次作答不完整或没有拟词校验，词汇量结果只能作为粗略参考。";
+  } else if (falseAlarmRate > 0.3) {
     confidence = "偏低";
     confidenceNote = `有 ${pseudoMissedWords.length} 个不存在的拟词（${pseudoMissedWords.slice(0, 3).join("、")}）被选为认识/模糊，系统已自动下调虚高偏差。`;
   } else if (falseAlarmRate > 0.1) {

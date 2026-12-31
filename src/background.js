@@ -5,7 +5,13 @@
  * and message relay to the offscreen document hosting WebLLM.
  */
 import Dexie from "dexie";
-import { analyzeEnglishWord, getLevelLabel, getNextAdaptiveItem, scoreAdaptiveTest } from "./vocabEngine.js";
+import {
+  ADAPTIVE_TOTAL_ITEMS,
+  analyzeEnglishWord,
+  getLevelLabel,
+  getNextAdaptiveItem,
+  scoreAdaptiveTest
+} from "./vocabEngine.js";
 
 // ---- Database ----
 
@@ -63,6 +69,21 @@ function toPageKey(urlStr) {
   try {
     const u = new URL(String(urlStr || ""));
     return u.origin + u.pathname;
+  } catch {
+    return "";
+  }
+}
+
+function toEncounterPageKey(urlStr) {
+  try {
+    const u = new URL(String(urlStr || ""));
+    u.hash = "";
+    // Query strings often select different content; keep them for encounter
+    // identity while still ignoring SPA hash navigation and parameter order.
+    const params = [...u.searchParams].sort(([ak, av], [bk, bv]) => ak.localeCompare(bk) || av.localeCompare(bv));
+    u.search = "";
+    const search = params.length ? `?${new URLSearchParams(params).toString()}` : "";
+    return `${u.origin}${u.pathname}${search}`;
   } catch {
     return "";
   }
@@ -446,6 +467,14 @@ async function notifyEntriesChanged() {
   }
 }
 
+async function notifyEncountersChanged() {
+  try {
+    await chrome.storage.local.set({ wcEncountersRevision: crypto.randomUUID() });
+  } catch (error) {
+    console.warn("[WC] could not notify encounter changes:", error);
+  }
+}
+
 async function addEntry(msg) {
   const {
     kind, text, pageUrl, pageTitle, translation, provider, note, context, details,
@@ -781,8 +810,34 @@ async function getCounts() {
 
 // ---- Adaptive Vocabulary Test, States & Personal Encounter Tracking ----
 
-async function submitVocabTest({ answers, enableAutoRecommend = true }) {
+function validateVocabTestAnswers(answers) {
+  if (!Array.isArray(answers) || answers.length !== ADAPTIVE_TOTAL_ITEMS) {
+    throw new Error(`词汇量测试需要完成全部 ${ADAPTIVE_TOTAL_ITEMS} 题`);
+  }
+  const validChoices = new Set(["known", "vague", "unknown"]);
+  let pseudoCount = 0;
+  for (const answer of answers) {
+    if (!answer || typeof answer.word !== "string" || !answer.word.trim()) {
+      throw new Error("词汇量测试包含无效题目");
+    }
+    if (!validChoices.has(answer.choice)) {
+      throw new Error("词汇量测试包含无效作答");
+    }
+    if (answer.isPseudo) {
+      pseudoCount++;
+    } else if (!Number.isFinite(Number(answer.rank)) || Number(answer.rank) <= 0) {
+      throw new Error("词汇量测试题目缺少有效词频");
+    }
+  }
+  if (pseudoCount !== 6) throw new Error("词汇量测试的拟词校验数据不完整");
+}
+
+async function submitVocabTest({ answers, enableAutoRecommend = true, apply = true }) {
+  validateVocabTestAnswers(answers);
   const result = scoreAdaptiveTest(answers);
+  if (!apply) {
+    return { result, settings: await getSettings(), applied: false };
+  }
   const settings = await saveSettings({
     vocabSize: result.estimatedVocab,
     vocabLevelLabel: result.levelLabel,
@@ -886,10 +941,13 @@ async function listEncounters({ limit = 80, minPages = 1, q = "" } = {}) {
       stateSet.has(rawKey) ||
       stateSet.has(canon);
 
-    if (isCollectedOrStated || !analyzed.rank || analyzed.rank <= threshold) {
+    if (isCollectedOrStated) {
       if (rawKey) staleKeys.push(rawKey);
       continue;
     }
+    // Threshold and analyzer coverage control visibility only. Retain the raw
+    // encounter history so lowering the threshold can restore it.
+    if (!analyzed.rank || analyzed.rank <= threshold) continue;
 
     const normalized = { ...e, rank: analyzed.rank };
     const existing = mergedByCanon.get(canon);
@@ -932,7 +990,7 @@ async function listEncounters({ limit = 80, minPages = 1, q = "" } = {}) {
   return { total: filtered.length, items: filtered.slice(0, limit) };
 }
 
-async function analyzePageWords({ pageUrl, pageTitle, words }) {
+async function analyzePageWords({ pageUrl, pageTitle, senderTabUrl, senderTabTitle, words }) {
   const settings = await getSettings();
   if (!settings.autoRecommendEnabled) {
     return { enabled: false, minEncounters: settings.minEncounters, recommendations: [] };
@@ -942,7 +1000,10 @@ async function analyzePageWords({ pageUrl, pageTitle, words }) {
     return { enabled: true, minEncounters: settings.minEncounters, recommendations: [] };
   }
 
-  const pageKey = toPageKey(pageUrl) || String(pageUrl || "").slice(0, 200);
+  const topLevelSenderUrl = /^(https?|file):/i.test(String(senderTabUrl || "")) ? String(senderTabUrl) : "";
+  const effectivePageUrl = topLevelSenderUrl || String(pageUrl || "");
+  const effectivePageTitle = String((topLevelSenderUrl && senderTabTitle) || pageTitle || "");
+  const pageKey = toEncounterPageKey(effectivePageUrl) || String(effectivePageUrl || "").slice(0, 500);
   const threshold = settings.recommendThreshold;
 
   // Deduplicate incoming page words by lemma
@@ -970,10 +1031,9 @@ async function analyzePageWords({ pageUrl, pageTitle, words }) {
   }
 
   const candidateLemmas = [...byLemma.keys()];
-  const [collectedWords, existingStates, existingEncounters] = await Promise.all([
+  const [collectedWords, existingStates] = await Promise.all([
     db.words.toArray(),
-    db.vocabStates.bulkGet(candidateLemmas),
-    db.encounters.bulkGet(candidateLemmas)
+    db.vocabStates.bulkGet(candidateLemmas)
   ]);
 
   const collectedSet = new Set();
@@ -988,59 +1048,85 @@ async function analyzePageWords({ pageUrl, pageTitle, words }) {
   for (let i = 0; i < candidateLemmas.length; i++) {
     if (existingStates[i]) stateMap.set(candidateLemmas[i], existingStates[i]);
   }
-  const encMap = new Map();
-  for (let i = 0; i < candidateLemmas.length; i++) {
-    if (existingEncounters[i]) encMap.set(candidateLemmas[i], existingEncounters[i]);
-  }
-
   const now = Date.now();
-  const toPut = [];
   const recommendations = [];
+  let encountersChanged = false;
 
-  for (const [lemma, info] of byLemma.entries()) {
-    if (collectedSet.has(lemma) || stateMap.has(lemma)) continue;
-
-    const prev = encMap.get(lemma);
-    const prevKeys = Array.isArray(prev?.pageKeys) ? [...prev.pageKeys] : [];
-    const isNewPage = pageKey && !prevKeys.includes(pageKey);
-    if (isNewPage) {
-      prevKeys.push(pageKey);
-      if (prevKeys.length > 50) prevKeys.shift();
-    }
-    const pageCount = Math.max(prevKeys.length, prev?.pageCount || 0, pageKey ? 1 : 0);
-    const totalCount = (prev?.totalCount || 0) + (isNewPage || !prev ? 1 : 0);
-
-    const record = {
-      lemma,
-      sampleWord: prev?.sampleWord || info.sampleWord,
-      rank: info.rank,
-      pageKeys: prevKeys,
-      pageCount,
-      totalCount,
-      sampleContext: info.context || prev?.sampleContext || "",
-      lastPageTitle: String(pageTitle || prev?.lastPageTitle || ""),
-      lastPageUrl: String(pageUrl || prev?.lastPageUrl || ""),
-      lastSeenAt: now
-    };
-    if (!prev || isNewPage || (!prev.sampleContext && info.context)) {
-      toPut.push(record);
+  // Read-modify-write must stay in one rw transaction. Otherwise concurrent
+  // tabs/frames can both derive the same next count and overwrite each other.
+  await db.transaction("rw", db.encounters, async () => {
+    const existingEncounters = await db.encounters.bulkGet(candidateLemmas);
+    const encMap = new Map();
+    for (let i = 0; i < candidateLemmas.length; i++) {
+      if (existingEncounters[i]) encMap.set(candidateLemmas[i], existingEncounters[i]);
     }
 
-    if (pageCount >= settings.minEncounters) {
-      recommendations.push({
+    const toPut = [];
+    for (const [lemma, info] of byLemma.entries()) {
+      if (collectedSet.has(lemma) || stateMap.has(lemma)) continue;
+
+      const prev = encMap.get(lemma);
+      const hadPageKeys = Array.isArray(prev?.pageKeys);
+      const prevKeys = new Set(hadPageKeys ? prev.pageKeys : []);
+      const priorTrackedCount = prevKeys.size;
+      const previousCount = Math.max(0, Number(prev?.pageCount) || 0);
+      const isNewPage = !!pageKey && !prevKeys.has(pageKey);
+      // Records from the pre-pageKeys implementation already represent an
+      // unknown set of pages. Adopt the current page without counting it twice.
+      const adoptLegacyPage = !!prev && previousCount > 0 && !hadPageKeys && !!pageKey;
+      if (isNewPage || adoptLegacyPage) prevKeys.add(pageKey);
+
+      let pageCount;
+      let totalCount;
+      if (!prev) {
+        pageCount = 1;
+        totalCount = 1;
+        encountersChanged = true;
+      } else if (adoptLegacyPage) {
+        pageCount = Math.max(1, previousCount);
+        totalCount = Math.max(Number(prev.totalCount) || 0, pageCount);
+      } else {
+        pageCount = previousCount + (isNewPage ? 1 : 0);
+        if (!pageCount) pageCount = Math.max(1, priorTrackedCount);
+        totalCount = Math.max(
+          (Number(prev.totalCount) || 0) + (isNewPage ? 1 : 0),
+          pageCount
+        );
+        if (isNewPage) encountersChanged = true;
+      }
+
+      const record = {
         lemma,
-        word: info.sampleWord,
-        surfaceForms: [...info.surfaceForms],
+        sampleWord: prev?.sampleWord || info.sampleWord,
         rank: info.rank,
+        // Keep every identity: truncating this set makes later unique pages
+        // indistinguishable from revisits and freezes pageCount.
+        pageKeys: [...prevKeys],
         pageCount,
-        totalCount
-      });
-    }
-  }
+        totalCount,
+        sampleContext: info.context || prev?.sampleContext || "",
+        lastPageTitle: effectivePageTitle || prev?.lastPageTitle || "",
+        lastPageUrl: effectivePageUrl || prev?.lastPageUrl || "",
+        lastSeenAt: now
+      };
+      if (!prev || isNewPage || adoptLegacyPage || (!prev.sampleContext && info.context)) {
+        toPut.push(record);
+      }
 
-  if (toPut.length) {
-    await db.encounters.bulkPut(toPut);
-  }
+      if (pageCount >= settings.minEncounters) {
+        recommendations.push({
+          lemma,
+          word: info.sampleWord,
+          surfaceForms: [...info.surfaceForms],
+          rank: info.rank,
+          pageCount,
+          totalCount
+        });
+      }
+    }
+
+    if (toPut.length) await db.encounters.bulkPut(toPut);
+  });
 
   // Cap total stored encounters to keep IndexedDB lean (keep highest-value / most recent 2000)
   const encTotal = await db.encounters.count();
@@ -1050,6 +1136,8 @@ async function analyzePageWords({ pageUrl, pageTitle, words }) {
     const trimKeys = allEnc.slice(0, encTotal - 2000).map((x) => x.lemma);
     if (trimKeys.length) await db.encounters.bulkDelete(trimKeys);
   }
+
+  if (encountersChanged) await notifyEncountersChanged();
 
   return {
     enabled: true,
@@ -1556,7 +1644,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (type === "SUBMIT_VOCAB_TEST") {
         const r = await submitVocabTest({
           answers: msg?.answers,
-          enableAutoRecommend: msg?.enableAutoRecommend
+          enableAutoRecommend: msg?.enableAutoRecommend,
+          apply: msg?.apply === true
         });
         sendResponse({ ok: true, ...r });
         return;
@@ -1565,6 +1654,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const r = await analyzePageWords({
           pageUrl: msg?.pageUrl,
           pageTitle: msg?.pageTitle,
+          senderTabUrl: _sender?.tab?.url,
+          senderTabTitle: _sender?.tab?.title,
           words: msg?.words
         });
         sendResponse({ ok: true, ...r });
