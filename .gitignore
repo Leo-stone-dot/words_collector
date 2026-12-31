@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Locally installed agent skills; restore from skills-lock.json
+.agents/
+
+# Generated bundles
+dist/
+
+# Playwright output
+test-results/
+playwright-report/
+
+# Local environment and logs
+.env
+.env.*
+!.env.example
+*.log
+
+# macOS
+.DS_Store
