@@ -7,42 +7,368 @@
     <link rel="stylesheet" href="manager.css" />
   </head>
   <body>
-    <header class="header">
-      <div class="brand">Words Collector</div>
-      <div class="tools">
-        <input id="q" class="input" placeholder="搜索（文本/翻译/URL）" />
-        <select id="kind" class="select">
-          <option value="all">全部</option>
-          <option value="word">单词</option>
-          <option value="sentence">句子</option>
-        </select>
-        <button id="refresh" class="btn" type="button">刷新</button>
-        <button id="export" class="btn" type="button">导出</button>
+    <a class="skip-link" href="#mainContent">跳到词库内容</a>
+    <header class="app-header">
+      <div class="header-inner">
+        <a class="brand" href="#mainContent" aria-label="Words Collector 首页">
+          <span class="brand-mark" aria-hidden="true">W</span>
+          <span>Words Collector</span>
+        </a>
+        <div class="header-actions">
+          <button id="openVocabTest" class="btn accent" type="button">词汇量测试</button>
+          <button id="openStudy" class="btn accent" type="button">闪卡复习</button>
+          <button id="openAdd" class="btn" type="button">+ 添加</button>
+          <button id="importBtn" class="btn ghost" type="button">导入 JSON</button>
+          <input id="importFile" type="file" accept="application/json,.json" hidden />
+          <button id="exportCsv" class="btn ghost" type="button">导出 CSV</button>
+          <button id="export" class="btn dark" type="button">导出 JSON</button>
+          <button id="refresh" class="btn ghost" type="button" title="刷新列表">刷新</button>
+        </div>
       </div>
     </header>
 
-    <main class="main">
-      <div id="meta" class="meta"></div>
-      <table class="table">
-        <thead>
-          <tr>
-            <th style="width: 140px">类型</th>
-            <th>文本</th>
-            <th>翻译</th>
-            <th style="width: 320px">来源</th>
-            <th style="width: 180px">时间</th>
-            <th style="width: 110px">操作</th>
-          </tr>
-        </thead>
-        <tbody id="rows"></tbody>
-      </table>
-      <div class="footer">
-        <button id="loadMore" class="btn" type="button">加载更多</button>
-        <div id="status" class="status"></div>
+    <main id="mainContent" class="main" tabindex="-1">
+      <section class="hero" aria-labelledby="libraryTitle">
+        <div>
+          <span class="eyebrow">PERSONAL LIBRARY</span>
+          <h1 id="libraryTitle">你的阅读词库</h1>
+          <p>搜索、编辑、朗读、复习并补全你在网页中收藏的单词与句子。</p>
+        </div>
+        <div id="meta" class="meta" aria-live="polite">正在读取词库…</div>
+      </section>
+
+      <section id="modelBanner" class="model-banner" aria-live="polite" hidden>
+        <div class="model-banner-copy">
+          <strong id="modelBannerTitle">本地 AI 翻译模型尚未就绪</strong>
+          <span id="modelBannerText"></span>
+        </div>
+        <div class="model-banner-controls">
+          <progress id="modelBannerProgress" max="100" value="0" hidden>0%</progress>
+          <button id="modelBannerAction" class="btn accent" type="button" hidden>初始化模型</button>
+        </div>
+      </section>
+
+      <nav class="view-tabs" aria-label="视图切换">
+        <button id="tabLibrary" class="view-tab active" type="button">我的词库</button>
+        <button id="tabEncounters" class="view-tab" type="button">
+          <span>高频遇见</span>
+          <span id="encounterTabCount" class="tab-badge" hidden>0</span>
+        </button>
+      </nav>
+
+      <div id="libraryView">
+      <section class="toolbar" aria-label="词库筛选与维护">
+        <div class="search-field">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m21 21-4.35-4.35m2.1-5.4a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z" /></svg>
+          <label class="visually-hidden" for="q">搜索词库</label>
+          <input id="q" class="input" type="search" autocomplete="off" placeholder="搜索原文、翻译、笔记或来源标题" />
+        </div>
+        <div class="filter-group">
+          <label for="kind">类型</label>
+          <select id="kind" class="select">
+            <option value="all">全部</option>
+            <option value="word">单词</option>
+            <option value="sentence">句子</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="translationFilter">翻译</label>
+          <select id="translationFilter" class="select">
+            <option value="all">全部状态</option>
+            <option value="translated">已翻译</option>
+            <option value="untranslated">待翻译</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="sort">排序</label>
+          <select id="sort" class="select">
+            <option value="newest">最新收藏</option>
+            <option value="oldest">最早收藏</option>
+            <option value="alpha">原文 A-Z</option>
+            <option value="untranslated">待翻译优先</option>
+          </select>
+        </div>
+        <div class="translation-tools">
+          <label for="retranslateScope">批量翻译</label>
+          <select id="retranslateScope" class="select">
+            <option value="missing">仅补全缺失</option>
+            <option value="all">重译全部</option>
+          </select>
+          <button id="retranslate" class="btn accent" type="button">开始翻译</button>
+        </div>
+      </section>
+
+      <section id="batchBar" class="batch-bar" aria-live="polite" hidden>
+        <strong id="batchCount">已选 0 条</strong>
+        <div class="batch-actions">
+          <button id="batchRetranslate" class="btn accent" type="button">批量重译选中</button>
+          <button id="batchDelete" class="btn danger" type="button">批量删除选中</button>
+          <button id="batchClear" class="btn ghost" type="button">取消选择</button>
+        </div>
+      </section>
+
+      <section id="retranslateBar" class="retranslate-bar" aria-live="polite" hidden>
+        <div class="retranslate-copy">
+          <strong>正在更新翻译</strong>
+          <span id="retranslateText"></span>
+        </div>
+        <progress id="retranslateProgress" max="100" value="0">0%</progress>
+        <button id="retranslateCancel" class="btn ghost" type="button">停止</button>
+      </section>
+
+      <section class="library-card" aria-labelledby="entriesTitle">
+        <div class="card-heading">
+          <div>
+            <h2 id="entriesTitle">收藏内容</h2>
+            <p>翻译由本地模型生成，支持在线编辑释义、添加笔记与一键朗读。</p>
+          </div>
+          <span class="privacy-chip">本机数据</span>
+        </div>
+
+        <div class="table-shell">
+          <table id="entriesTable" class="table">
+            <caption class="visually-hidden">Words Collector 收藏条目</caption>
+            <thead>
+              <tr>
+                <th class="col-check" scope="col">
+                  <input id="selectAll" class="checkbox" type="checkbox" aria-label="全选当前显示条目" />
+                </th>
+                <th class="col-kind" scope="col">类型</th>
+                <th scope="col">原文</th>
+                <th scope="col">翻译与笔记</th>
+                <th class="col-source" scope="col">来源</th>
+                <th class="col-time" scope="col">收藏时间</th>
+                <th class="col-actions" scope="col">操作</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <div id="emptyState" class="empty-state" hidden>
+            <div class="empty-mark" aria-hidden="true">Aa</div>
+            <h3 id="emptyTitle">还没有收藏内容</h3>
+            <p id="emptyDescription">在网页中选中文本并点击快捷浮条、右键菜单或按 Alt+W / Alt+S，即可开始建立词库。</p>
+          </div>
+        </div>
+
+        <footer class="table-footer">
+          <button id="loadMore" class="btn ghost" type="button">加载更多</button>
+          <div id="status" class="status" role="status" aria-live="polite"></div>
+        </footer>
+      </section>
       </div>
+
+      <!-- High-Frequency Encounter Radar View -->
+      <section id="encountersView" class="encounters-view" hidden>
+        <div class="vocab-profile-card">
+          <div class="vocab-profile-info">
+            <span class="eyebrow">VOCABULARY PROFILE</span>
+            <h2 id="profileSummary">尚未评估词汇量</h2>
+            <p id="profileSub">完成 30 秒词汇量快测，系统将在浏览英文网页时自动标记超纲词，并按遇见页数帮你筛选高价值生词。</p>
+          </div>
+          <div class="vocab-profile-controls">
+            <div class="profile-control">
+              <label for="profileMinEncounters">自动标线门槛</label>
+              <select id="profileMinEncounters" class="select">
+                <option value="1">首次出现即标（≥1 页）</option>
+                <option value="2">高频出现才标（≥2 页）</option>
+                <option value="3">多次遇见才标（≥3 页）</option>
+                <option value="5">极高频才标（≥5 页）</option>
+              </select>
+            </div>
+            <div class="profile-control">
+              <label for="profileThreshold">生词难度线：<strong id="profileThresholdVal">5,000</strong> 词以上</label>
+              <input id="profileThreshold" type="range" min="1000" max="18000" step="500" value="5000" />
+            </div>
+            <button id="retakeVocabTest" class="btn dark" type="button">开始 / 重测词汇量</button>
+          </div>
+        </div>
+
+        <div class="library-card">
+          <div class="card-heading">
+            <div>
+              <h2>浏览高频遇见词</h2>
+              <p>按在不同网页中遇见的次数降序排列，优先收藏反复遇到的高价值词汇。</p>
+            </div>
+            <div class="filter-group">
+              <label for="encounterMinFilter">筛选</label>
+              <select id="encounterMinFilter" class="select">
+                <option value="1">全部遇见词</option>
+                <option value="2">≥2 个页面遇见</option>
+                <option value="3">≥3 个页面遇见</option>
+              </select>
+            </div>
+          </div>
+          <div id="encounterList" class="encounter-list"></div>
+          <div id="encounterEmpty" class="empty-state" hidden>
+            <div class="empty-mark" aria-hidden="true">⚡</div>
+            <h3>还没有遇见记录</h3>
+            <p>开启「智能生词推荐」后，正常浏览英文网页即可自动统计你在日常阅读中反复遇见的超纲词。</p>
+          </div>
+        </div>
+      </section>
     </main>
 
+    <!-- Undo Snackbar -->
+    <div id="undoToast" class="undo-toast" role="status" aria-live="polite" hidden>
+      <span id="undoText"></span>
+      <button id="undoBtn" class="btn-undo" type="button">撤销</button>
+    </div>
+
+    <!-- Add / Edit Entry Dialog -->
+    <dialog id="entryDialog" class="modal-dialog" aria-labelledby="entryDialogTitle">
+      <form id="entryForm" class="modal-card" method="dialog">
+        <div class="modal-head">
+          <h2 id="entryDialogTitle">编辑条目</h2>
+          <button id="entryDialogClose" class="icon-btn" type="button" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body">
+          <div id="entryKindField" class="form-field">
+            <label for="entryKind">内容类型</label>
+            <select id="entryKind" class="select">
+              <option value="word">单词 / 短语</option>
+              <option value="sentence">句子</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="entryText">原文</label>
+            <textarea id="entryText" class="textarea" rows="2" maxlength="2000" required placeholder="输入单词或句子…"></textarea>
+          </div>
+          <div class="form-field">
+            <label for="entryTranslation">翻译释义</label>
+            <textarea id="entryTranslation" class="textarea" rows="3" placeholder="留空可在保存后自动或手动通过本地模型翻译"></textarea>
+          </div>
+          <div id="entryContextField" class="form-field">
+            <label for="entryContext">所在原句（例句，可选）</label>
+            <textarea id="entryContext" class="textarea" rows="2" maxlength="500" placeholder="单词出现的原句上下文…"></textarea>
+          </div>
+          <div class="form-field">
+            <label for="entryNote">个人笔记（可选）</label>
+            <textarea id="entryNote" class="textarea" rows="2" placeholder="例句、记忆法、搭配或语境说明…"></textarea>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button id="entryCancel" class="btn ghost" type="button">取消</button>
+          <button id="entrySave" class="btn dark" type="submit">保存</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Confirm Dialog -->
+    <dialog id="confirmDialog" class="modal-dialog modal-dialog--sm" aria-labelledby="confirmTitle">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="confirmTitle">确认操作</h2>
+          <button id="confirmClose" class="icon-btn" type="button" aria-label="关闭">×</button>
+        </div>
+        <div class="modal-body">
+          <p id="confirmMessage" class="confirm-message"></p>
+        </div>
+        <div class="modal-foot">
+          <button id="confirmCancel" class="btn ghost" type="button">取消</button>
+          <button id="confirmOk" class="btn danger-solid" type="button">确定删除</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Flashcard Study Dialog -->
+    <dialog id="studyDialog" class="modal-dialog modal-dialog--study" aria-labelledby="studyTitle">
+      <div class="modal-card study-card-shell">
+        <div class="modal-head">
+          <div>
+            <h2 id="studyTitle">闪卡复习</h2>
+            <span id="studyCounter" class="study-counter">0 / 0</span>
+          </div>
+          <div class="study-head-tools">
+            <button id="studyShuffle" class="btn ghost" type="button">随机打乱</button>
+            <button id="studyClose" class="icon-btn" type="button" aria-label="关闭">×</button>
+          </div>
+        </div>
+        <div id="studyStage" class="study-stage" tabindex="0">
+          <div class="study-card-top">
+            <span id="studyKindTag" class="tag word">单词</span>
+            <button id="studySpeak" class="icon-btn" type="button" title="朗读 (S)" aria-label="朗读">🔊</button>
+          </div>
+          <div class="study-front-wrap">
+            <div id="studyFront" class="study-front"></div>
+            <span id="studyPhonetic" class="study-phonetic" hidden></span>
+          </div>
+          <div id="studyContext" class="study-context" hidden></div>
+          <div id="studyBack" class="study-back" hidden>
+            <div id="studyCtxMeaning" class="study-ctx-meaning" hidden></div>
+            <div id="studyTranslation" class="study-translation"></div>
+            <div id="studyRichDetails" class="study-rich-details" hidden></div>
+            <div id="studyNote" class="study-note"></div>
+            <div id="studySource" class="study-source"></div>
+          </div>
+          <button id="studyReveal" class="btn accent study-reveal" type="button">显示释义（空格）</button>
+        </div>
+        <div class="modal-foot study-foot">
+          <button id="studyPrev" class="btn ghost" type="button">← 上一条</button>
+          <span class="study-keys">空格翻面 · ←/→ 切换 · S 朗读</span>
+          <button id="studyNext" class="btn dark" type="button">下一条 →</button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Scientific Two-Stage Adaptive Vocabulary Size Test Dialog -->
+    <dialog id="vocabTestDialog" class="modal-dialog modal-dialog--study" aria-labelledby="vocabTestTitle">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <h2 id="vocabTestTitle">自适应词汇量评估</h2>
+            <span id="vocabTestProgressText" class="study-counter">准备开始</span>
+          </div>
+          <button id="vocabTestClose" class="icon-btn" type="button" aria-label="关闭">×</button>
+        </div>
+
+        <div id="vocabTestStage" class="vocab-test-stage">
+          <div id="vocabTestStageLabel" class="vocab-stage-label">阶段 1/2 · 正在定位你的词汇边界</div>
+          <progress id="vocabTestBar" max="36" value="0">0%</progress>
+          <div class="vocab-test-meta">
+            <span id="vocabTestBand" class="tag word">高频基础</span>
+            <button id="vocabTestSpeak" class="icon-btn" type="button" title="朗读 (S)" aria-label="朗读">🔊</button>
+          </div>
+          <div id="vocabTestWord" class="vocab-test-word"></div>
+          <p class="vocab-test-hint">能说出大致意思选「完全认识」，仅眼熟不确定选「眼熟/模糊」，陌生或怀疑不是真实英文词选「不认识」。</p>
+          <div class="vocab-test-buttons vocab-test-buttons--3">
+            <button id="vocabAnsUnknown" class="btn vocab-btn-no" type="button">不认识（←）</button>
+            <button id="vocabAnsVague" class="btn vocab-btn-vague" type="button">眼熟 / 模糊（↓）</button>
+            <button id="vocabAnsKnown" class="btn vocab-btn-yes" type="button">完全认识（→）</button>
+          </div>
+        </div>
+
+        <div id="vocabTestResult" class="vocab-test-result" hidden>
+          <div class="vocab-score-hero">
+            <span class="eyebrow">ADAPTIVE VOCABULARY REPORT</span>
+            <div id="vocabResultNumber" class="vocab-score-num">0 词</div>
+            <div id="vocabResultLevel" class="vocab-score-level"></div>
+            <div id="vocabResultThreshold" class="vocab-score-sub"></div>
+          </div>
+          <div id="vocabConfidenceBox" class="vocab-confidence-box">
+            <strong id="vocabConfidenceTitle">拟词校验可信度：高</strong>
+            <span id="vocabConfidenceNote"></span>
+          </div>
+          <div id="vocabBreakdown" class="vocab-breakdown"></div>
+          <div id="vocabUnknownBox" class="vocab-unknown-box" hidden>
+            <div class="vocab-unknown-head">
+              <span>测试中遇到的边界生词</span>
+              <button id="vocabCollectUnknowns" class="btn-inline-sm" type="button">一键全部加入词库</button>
+            </div>
+            <div id="vocabUnknownChips" class="vocab-unknown-chips"></div>
+          </div>
+          <label class="vocab-enable-opt">
+            <input id="vocabEnableAuto" type="checkbox" checked />
+            <span>开启网页智能生词推荐（自动虚线标记超出该基准的英文词）</span>
+          </label>
+          <div class="modal-foot">
+            <button id="vocabRetryBtn" class="btn ghost" type="button">再测一次</button>
+            <button id="vocabApplyBtn" class="btn dark" type="button">应用设置并完成</button>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <script src="translator.js"></script>
     <script src="manager.js"></script>
   </body>
 </html>
-

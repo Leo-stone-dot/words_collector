@@ -1,0 +1,17 @@
+{
+  "name": "words_collector",
+  "version": "0.3.0",
+  "private": true,
+  "scripts": {
+    "build": "node build.js",
+    "test": "npm run build && playwright test"
+  },
+  "dependencies": {
+    "@mlc-ai/web-llm": "^0.2.85",
+    "dexie": "^4.4.6",
+    "esbuild": "^0.28.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2"
+  }
+}
