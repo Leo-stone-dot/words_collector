@@ -313,6 +313,8 @@
       "  </div>",
       '  <div class="wc-tip-actions">',
       '    <button type="button" class="wc-tip-btn" data-wc-action="speak" title="朗读" aria-label="朗读">🔊</button>',
+      '    <button type="button" class="wc-tip-btn" data-wc-action="familiar-word" title="标记为熟悉并减弱提示" aria-label="标记为熟悉">◐</button>',
+      '    <button type="button" class="wc-tip-btn" data-wc-action="master-word" title="已掌握并暂停网页标记" aria-label="标记为已掌握">✓</button>',
       '    <button type="button" class="wc-tip-btn" data-wc-action="retranslate" title="重新翻译" aria-label="重新翻译">↻</button>',
       '    <button type="button" class="wc-tip-btn wc-tip-btn-danger" data-wc-action="delete" title="取消收藏" aria-label="取消收藏">×</button>',
       "  </div>",
@@ -408,6 +410,30 @@
           }
         } catch {
           showToast("操作失败");
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+
+      if (action === "familiar-word" || action === "master-word") {
+        if (!isContextValid() || kind !== "word") return;
+        btn.disabled = true;
+        const resetFamiliar = action === "familiar-word" && entry?.learningStatus === "familiar";
+        const status = action === "master-word" ? "known" : resetFamiliar ? "reset" : "familiar";
+        try {
+          const res = await chrome.runtime.sendMessage({
+            type: "SET_VOCAB_STATE",
+            word: entry?.text || text,
+            lemma: entry?.lemma || "",
+            status
+          });
+          if (!res?.ok) throw new Error(res?.error || "操作失败");
+          hideTooltipImmediate();
+          requestRefresh({ force: true });
+          showToast(status === "known" ? "已掌握，网页标记已暂停；可在管理页恢复" : status === "reset" ? "已恢复常规提示" : "已标记为熟悉，网页提示已减弱");
+        } catch (error) {
+          showToast(String(error?.message || error));
         } finally {
           btn.disabled = false;
         }
@@ -511,8 +537,18 @@
     }
     const retranslateBtn = tip.querySelector('button[data-wc-action="retranslate"]');
     const deleteBtn = tip.querySelector('button[data-wc-action="delete"]');
+    const familiarBtn = tip.querySelector('button[data-wc-action="familiar-word"]');
+    const masterBtn = tip.querySelector('button[data-wc-action="master-word"]');
     if (retranslateBtn) retranslateBtn.hidden = isRec;
     if (deleteBtn) deleteBtn.hidden = isRec;
+    const canTrackWord = !isRec && item?.kind === "word";
+    if (familiarBtn) {
+      familiarBtn.hidden = !canTrackWord;
+      const isFamiliar = item?.learningStatus === "familiar";
+      familiarBtn.textContent = isFamiliar ? "↺" : "◐";
+      familiarBtn.title = isFamiliar ? "恢复常规提示" : "标记为熟悉并减弱提示";
+    }
+    if (masterBtn) masterBtn.hidden = !canTrackWord;
 
     tip.querySelector(".wc-t").textContent = text;
     const phoneticEl = tip.querySelector(".wc-phonetic");
@@ -1020,6 +1056,8 @@
     if (item.id != null) span.dataset.wcId = String(item.id);
     span.dataset.wcKind = item.kind;
     span.dataset.wcText = item.text;
+    span.dataset.wcLearning = item.learningStatus || "learning";
+    span.classList.toggle("wc-mark-familiar", item.kind === "word" && item.learningStatus === "familiar");
     span.dataset.wcTranslation = item.translation || "";
     span.dataset.wcProvider = item.provider || "";
     span.dataset.wcNote = item.note || "";
@@ -1409,7 +1447,9 @@
       const range = document.createRange();
       range.setStart(first.node, start - first.start);
       range.setEnd(last.node, end - last.start);
-      if (range.toString() === match[0]) markRange(range, item);
+      if (range.toString() === match[0]) {
+        for (const span of markRange(range, item)) span.dataset.wcMatchedText = match[0];
+      }
     } catch {
       // 页面可能在两个绘制批次之间替换节点，新的 DOM 变更会再次排入扫描。
     }
@@ -1475,7 +1515,7 @@
       for (const span of existingMarks) {
         const kind = span.dataset.wcKind;
         if (kind === "word") {
-          const key = normalizeWordKey(span.dataset.wcText || span.textContent);
+          const key = normalizeWordKey(span.dataset.wcMatchedText || span.dataset.wcText || span.textContent);
           const item = nextWordsByText.get(key);
           if (!item || supersededKeys.has(key)) {
             if (_hoveredEl === span) hideTooltipImmediate();
@@ -1600,8 +1640,11 @@
             b.createdAt - a.createdAt
         );
       for (const item of words) {
-        const key = normalizeWordKey(item.text);
-        if (key && !wordsByText.has(key)) wordsByText.set(key, item);
+        const forms = Array.isArray(item.forms) && item.forms.length ? item.forms : [item.text];
+        for (const form of [item.text, ...forms]) {
+          const key = normalizeWordKey(form);
+          if (key && !wordsByText.has(key)) wordsByText.set(key, item);
+        }
       }
 
       const wordChar = "[\\p{L}\\p{N}\\p{M}_]";

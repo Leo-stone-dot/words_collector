@@ -9,7 +9,9 @@ import {
   ADAPTIVE_TOTAL_ITEMS,
   analyzeEnglishWord,
   getLevelLabel,
+  getInflectionalLemma,
   getNextAdaptiveItem,
+  getWordForms,
   scoreAdaptiveTest
 } from "./vocabEngine.js";
 
@@ -379,6 +381,19 @@ db.version(4).stores({
   encounters: "lemma, pageCount, totalCount, lastSeenAt, rank"
 });
 
+db.version(5).stores({
+  entries: "++id, kind, createdAt, [kind+createdAt], text, pageUrl",
+  words: "++id, createdAt, text, pageUrl, pageKey, lemma, morphLemma",
+  sentences: "++id, createdAt, text, pageUrl, pageKey",
+  vocabStates: "lemma, status, updatedAt",
+  encounters: "lemma, pageCount, totalCount, lastSeenAt, rank"
+}).upgrade(async (tx) => {
+  await tx.table("words").toCollection().modify((item) => {
+    item.lemma = analyzeEnglishWord(item.text).lemma || "";
+    item.morphLemma = getInflectionalLemma(item.text);
+  });
+});
+
 async function getSettings() {
   try {
     const { wcSettings } = await chrome.storage.local.get("wcSettings");
@@ -458,6 +473,31 @@ async function saveSettings(patch) {
   return next;
 }
 
+function learningInfoFromState(state) {
+  const status = state?.status === "known" || state?.status === "familiar" ? state.status : "learning";
+  return {
+    learningStatus: status,
+    masteryLevel: status === "known" ? 2 : status === "familiar" ? 1 : 0,
+    reviewCount: Math.max(0, Number(state?.reviewCount) || 0),
+    knownStreak: Math.max(0, Number(state?.knownStreak) || 0),
+    lastReviewedAt: Number(state?.lastReviewedAt) || 0
+  };
+}
+
+async function attachLearningStates(items) {
+  const words = items.filter((item) => item.kind === "word");
+  const lemmas = [...new Set(words.map((item) => item.lemma || analyzeEnglishWord(item.text).lemma).filter(Boolean))];
+  const states = lemmas.length ? await db.vocabStates.bulkGet(lemmas) : [];
+  const stateByLemma = new Map();
+  for (let i = 0; i < lemmas.length; i++) stateByLemma.set(lemmas[i], states[i]);
+
+  return items.map((item) => {
+    if (item.kind !== "word") return item;
+    const lemma = item.lemma || analyzeEnglishWord(item.text).lemma;
+    return { ...item, ...learningInfoFromState(stateByLemma.get(lemma)) };
+  });
+}
+
 async function notifyEntriesChanged() {
   // IndexedDB 没有跨 content script 的变更事件；持久化一个修订号通知所有已打开页面。
   try {
@@ -491,6 +531,8 @@ async function addEntry(msg) {
   const resolvedTranslation = String(translation || "").trim();
   const resolvedContext = kind === "word" ? String(context || "").trim().slice(0, 500) : "";
   const resolvedDetails = sanitizeDetails(details);
+  const wordLemma = kind === "word" ? analyzeEnglishWord(trimmed).lemma || "" : "";
+  const morphLemma = kind === "word" ? getInflectionalLemma(trimmed) : "";
   const item = {
     kind,
     text: trimmed,
@@ -502,6 +544,8 @@ async function addEntry(msg) {
     pageUrl: resolvedPageUrl,
     pageKey,
     pageTitle: String(pageTitle || ""),
+    lemma: wordLemma,
+    morphLemma,
     createdAt: now
   };
 
@@ -514,12 +558,17 @@ async function addEntry(msg) {
 
   const table = kind === "sentence" ? db.sentences : db.words;
   const targetNorm = normalizeMatchText(item.text, kind);
+  const targetMorph = kind === "word" ? morphLemma : "";
   let patchedExisting = false;
   const result = await db.transaction("rw", table, async () => {
     const exists = await table
       .where("pageUrl")
       .equals(item.pageUrl)
-      .filter((x) => normalizeMatchText(x.text, kind) === targetNorm)
+      .filter((x) => {
+        if (normalizeMatchText(x.text, kind) === targetNorm) return true;
+        if (!targetMorph || kind !== "word") return false;
+        return (x.morphLemma || getInflectionalLemma(x.text)) === targetMorph;
+      })
       .first();
     if (exists) {
       if (resolvedContext && !exists.context) {
@@ -605,6 +654,7 @@ async function listEntries({ kind, q, offset, limit, sort = "newest", translatio
     const d = x.details;
     return (
       String(x.text || "").toLowerCase().includes(query) ||
+      String(x.morphLemma || "").toLowerCase().includes(query) ||
       String(x.translation || "").toLowerCase().includes(query) ||
       String(x.note || "").toLowerCase().includes(query) ||
       String(x.context || "").toLowerCase().includes(query) ||
@@ -644,7 +694,8 @@ async function listEntries({ kind, q, offset, limit, sort = "newest", translatio
   if (useFastIndex) {
     if (kind === "word") {
       const r = await listFromTableFast(db.words, "word");
-      return { total: r.total, items: r.items.slice(offset, offset + limit) };
+      const items = r.items.slice(offset, offset + limit);
+      return { total: r.total, items: await attachLearningStates(items) };
     }
     if (kind === "sentence") {
       const r = await listFromTableFast(db.sentences, "sentence");
@@ -655,7 +706,8 @@ async function listEntries({ kind, q, offset, limit, sort = "newest", translatio
       listFromTableFast(db.sentences, "sentence")
     ]);
     const merged = [...w.items, ...s.items].sort(compareEntries);
-    return { total: w.total + s.total, items: merged.slice(offset, offset + limit) };
+    const items = merged.slice(offset, offset + limit);
+    return { total: w.total + s.total, items: await attachLearningStates(items) };
   }
 
   const tables =
@@ -672,7 +724,8 @@ async function listEntries({ kind, q, offset, limit, sort = "newest", translatio
     })
   );
   const all = buckets.flat().sort(compareEntries);
-  return { total: all.length, items: all.slice(offset, offset + limit) };
+  const items = all.slice(offset, offset + limit);
+  return { total: all.length, items: await attachLearningStates(items) };
 }
 
 async function listMarkEntries({ pageUrl }) {
@@ -683,9 +736,13 @@ async function listMarkEntries({ pageUrl }) {
     db.words.toArray(),
     pageKey ? db.sentences.where("pageKey").equals(pageKey).toArray() : []
   ]);
+  const enrichedWords = await attachLearningStates(words.map((x) => ({ ...x, kind: "word" })));
+  const visibleWords = enrichedWords
+    .filter((x) => x.learningStatus !== "known")
+    .map((x) => ({ ...x, forms: getWordForms(x.text) }));
   return {
     items: [
-      ...words.map((x) => ({ ...x, kind: "word" })),
+      ...visibleWords,
       ...sentences.map((x) => ({ ...x, kind: "sentence" }))
     ]
   };
@@ -728,9 +785,14 @@ async function importEntries(data) {
   async function importIntoTable(table, rawList, kind) {
     if (!rawList.length) return;
     const existing = await table.toArray();
-    const seen = new Set(
-      existing.map((x) => `${normalizeMatchText(x.text, kind)}\0${x.pageUrl || ""}`)
-    );
+    const seen = new Set();
+    for (const x of existing) {
+      const pageUrl = x.pageUrl || "";
+      seen.add(`${normalizeMatchText(x.text, kind)}\0${pageUrl}`);
+      if (kind === "word") {
+        seen.add(`${x.morphLemma || getInflectionalLemma(x.text)}\0${pageUrl}`);
+      }
+    }
     const toAdd = [];
     for (const raw of rawList) {
       const text = String(raw?.text || "").trim();
@@ -740,11 +802,13 @@ async function importEntries(data) {
       }
       const pageUrl = String(raw?.pageUrl || "");
       const dedupKey = `${normalizeMatchText(text, kind)}\0${pageUrl}`;
-      if (seen.has(dedupKey)) {
+      const morphKey = kind === "word" ? `${getInflectionalLemma(text)}\0${pageUrl}` : "";
+      if (seen.has(dedupKey) || (morphKey && seen.has(morphKey))) {
         skipped++;
         continue;
       }
       seen.add(dedupKey);
+      if (morphKey) seen.add(morphKey);
       const translation = String(raw?.translation || "").trim();
       const entry = {
         text,
@@ -756,6 +820,8 @@ async function importEntries(data) {
         pageUrl,
         pageKey: toPageKey(pageUrl),
         pageTitle: String(raw?.pageTitle || ""),
+        lemma: kind === "word" ? analyzeEnglishWord(text).lemma || "" : "",
+        morphLemma: kind === "word" ? getInflectionalLemma(text) : "",
         createdAt: Number.isFinite(Number(raw?.createdAt)) ? Number(raw.createdAt) : Date.now()
       };
       if (raw?.startXPath && raw?.endXPath) {
@@ -863,7 +929,7 @@ async function submitVocabTest({ answers, enableAutoRecommend = true, apply = tr
   return { result, settings };
 }
 
-async function setVocabState({ word, lemma: rawLemma, status }) {
+function resolveVocabLemma(rawLemma, word) {
   const rawKey = String(rawLemma || "").trim().toLowerCase();
   const wordKey = String(word || "").trim().toLowerCase();
   if (!rawKey && !wordKey) throw new Error("word empty");
@@ -872,21 +938,72 @@ async function setVocabState({ word, lemma: rawLemma, status }) {
   const a2 = wordKey ? analyzeEnglishWord(wordKey).lemma : "";
   const canonicalKey = a2 || a1 || rawKey || wordKey;
   if (!canonicalKey) throw new Error("invalid word");
+  return { rawKey, wordKey, a1, a2, canonicalKey };
+}
 
+async function setVocabState({ word, lemma: rawLemma, status }) {
+  const { rawKey, wordKey, a1, a2, canonicalKey } = resolveVocabLemma(rawLemma, word);
   const keysToClean = [...new Set([rawKey, wordKey, a1, a2, canonicalKey].filter(Boolean))];
+  let savedState = null;
 
   if (status === "reset") {
     await db.vocabStates.bulkDelete(keysToClean);
-  } else if (status === "known" || status === "ignored") {
+  } else if (status === "known" || status === "ignored" || status === "familiar") {
     await db.transaction("rw", db.vocabStates, db.encounters, async () => {
-      await db.vocabStates.put({ lemma: canonicalKey, status, updatedAt: Date.now() });
-      await db.encounters.bulkDelete(keysToClean);
+      const prev = await db.vocabStates.get(canonicalKey);
+      savedState = {
+        ...prev,
+        lemma: canonicalKey,
+        status,
+        masteryLevel: status === "known" ? 2 : status === "familiar" ? 1 : Math.max(0, Number(prev?.masteryLevel) || 0),
+        updatedAt: Date.now()
+      };
+      await db.vocabStates.put(savedState);
+      if (status === "known" || status === "ignored") {
+        await db.encounters.bulkDelete(keysToClean);
+      }
     });
   } else {
     throw new Error("invalid vocab status");
   }
   await notifyEntriesChanged();
-  return { lemma: canonicalKey, status };
+  return { lemma: canonicalKey, status, ...learningInfoFromState(savedState) };
+}
+
+async function recordVocabReview({ word, lemma: rawLemma, rating }) {
+  if (!["unknown", "vague", "known"].includes(rating)) throw new Error("invalid review rating");
+  const { canonicalKey } = resolveVocabLemma(rawLemma, word);
+  const now = Date.now();
+  let savedState = null;
+
+  await db.transaction("rw", db.vocabStates, async () => {
+    const prev = await db.vocabStates.get(canonicalKey);
+    const reviewCount = (Number(prev?.reviewCount) || 0) + 1;
+    const knownStreak = rating === "known" ? (Number(prev?.knownStreak) || 0) + 1 : 0;
+    const previousLevel = Math.max(0, Number(prev?.masteryLevel) || 0);
+    let level = previousLevel;
+    if (rating === "unknown") level = 0;
+    else if (rating === "vague") level = 1;
+    else level = Math.min(2, previousLevel + 1);
+    const status = level >= 2 ? "known" : level === 1 ? "familiar" : "learning";
+
+    savedState = {
+      ...prev,
+      lemma: canonicalKey,
+      status,
+      masteryLevel: level,
+      reviewCount,
+      knownStreak,
+      lastRating: rating,
+      firstReviewedAt: Number(prev?.firstReviewedAt) || now,
+      lastReviewedAt: now,
+      updatedAt: now
+    };
+    await db.vocabStates.put(savedState);
+  });
+
+  await notifyEntriesChanged();
+  return { lemma: canonicalKey, ...learningInfoFromState(savedState) };
 }
 
 async function listVocabStates({ status, limit = 100 } = {}) {
@@ -916,6 +1033,7 @@ async function listEncounters({ limit = 80, minPages = 1, q = "" } = {}) {
   }
   const stateSet = new Set();
   for (const s of states) {
+    if (s.status !== "known" && s.status !== "ignored") continue;
     if (s.lemma) {
       stateSet.add(s.lemma);
       const { lemma: canon } = analyzeEnglishWord(s.lemma);
@@ -1063,7 +1181,8 @@ async function analyzePageWords({ pageUrl, pageTitle, senderTabUrl, senderTabTit
 
     const toPut = [];
     for (const [lemma, info] of byLemma.entries()) {
-      if (collectedSet.has(lemma) || stateMap.has(lemma)) continue;
+      const state = stateMap.get(lemma);
+      if (collectedSet.has(lemma) || state?.status === "known" || state?.status === "ignored") continue;
 
       const prev = encMap.get(lemma);
       const hadPageKeys = Array.isArray(prev?.pageKeys);
@@ -1666,6 +1785,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           word: msg?.word,
           lemma: msg?.lemma,
           status: msg?.status
+        });
+        sendResponse({ ok: true, ...r });
+        return;
+      }
+      if (type === "REVIEW_WORD") {
+        const r = await recordVocabReview({
+          word: msg?.word,
+          lemma: msg?.lemma,
+          rating: msg?.rating
         });
         sendResponse({ ok: true, ...r });
         return;

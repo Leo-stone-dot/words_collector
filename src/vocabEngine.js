@@ -56,6 +56,116 @@ const TRANSPARENT_PREFIXES = [
   "mis", "dis", "anti", "auto", "multi", "inter", "super", "micro", "mini", "semi"
 ];
 
+const IRREGULAR_FORMS = new Map();
+for (const [form, lemma] of IRREGULAR_LEMMAS) {
+  if (!IRREGULAR_FORMS.has(lemma)) IRREGULAR_FORMS.set(lemma, new Set());
+  IRREGULAR_FORMS.get(lemma).add(form);
+}
+
+function isInflectableWord(value) {
+  return /^[a-z]{2,20}$/.test(String(value || ""));
+}
+
+// Only inflectional suffixes belong here. Derivational suffixes such as
+// -er/-ness/-ment must not turn "follower" into "follow" for highlighting.
+function inflectionBases(rawWord) {
+  const lower = String(rawWord || "").toLowerCase();
+  const bases = [];
+  const add = (value) => {
+    if (isInflectableWord(value) && value !== lower && !bases.includes(value)) bases.push(value);
+  };
+
+  if (IRREGULAR_LEMMAS.has(lower)) add(IRREGULAR_LEMMAS.get(lower));
+
+  if (lower.length > 4 && lower.endsWith("ies")) add(lower.slice(0, -3) + "y");
+  if (lower.length > 4 && lower.endsWith("ied")) add(lower.slice(0, -3) + "y");
+
+  if (lower.length > 5 && lower.endsWith("ing")) {
+    const stem = lower.slice(0, -3);
+    add(stem);
+    add(stem + "e");
+    if (stem.length >= 3 && stem.at(-1) === stem.at(-2)) add(stem.slice(0, -1));
+    if (lower.endsWith("ying")) add(lower.slice(0, -4) + "ie");
+  }
+
+  if (lower.length > 4 && lower.endsWith("ed")) {
+    const stem = lower.slice(0, -2);
+    add(stem);
+    add(stem + "e");
+    if (stem.length >= 3 && stem.at(-1) === stem.at(-2)) add(stem.slice(0, -1));
+  }
+
+  if (lower.length > 4 && lower.endsWith("es")) {
+    add(lower.slice(0, -2));
+    add(lower.slice(0, -1));
+  } else if (lower.length > 3 && lower.endsWith("s") && !lower.endsWith("ss") && !lower.endsWith("us") && !lower.endsWith("is")) {
+    add(lower.slice(0, -1));
+  }
+
+  return bases;
+}
+
+function regularInflections(baseWord) {
+  const base = String(baseWord || "");
+  if (!isInflectableWord(base)) return [];
+  const forms = [base];
+  const consonantY = /[^aeiou]y$/.test(base);
+  const doubleConsonant = /[^aeiou][aeiou][^aeiouwyx]$/.test(base);
+
+  if (/(?:s|x|z|ch|sh)$/.test(base)) forms.push(base + "es");
+  else if (consonantY) forms.push(base.slice(0, -1) + "ies");
+  else forms.push(base + "s");
+
+  if (base.endsWith("e")) forms.push(base + "d");
+  else if (consonantY) forms.push(base.slice(0, -1) + "ied");
+  else forms.push(base + "ed");
+  if (doubleConsonant) forms.push(base + base.at(-1) + "ed");
+
+  if (base.endsWith("ie")) forms.push(base.slice(0, -2) + "ying");
+  else if (base.endsWith("e") && !base.endsWith("ee")) forms.push(base.slice(0, -1) + "ing");
+  else forms.push(base + "ing");
+  if (doubleConsonant) forms.push(base + base.at(-1) + "ing");
+
+  return forms;
+}
+
+export function getInflectionalLemma(rawWord) {
+  const lower = String(rawWord || "").trim().toLowerCase();
+  if (!isInflectableWord(lower)) return lower;
+  if (IRREGULAR_LEMMAS.has(lower)) return IRREGULAR_LEMMAS.get(lower);
+
+  const candidates = inflectionBases(lower);
+  let best = "";
+  let bestRank = 0;
+  for (const candidate of candidates) {
+    const rank = FREQ_RANK.get(candidate) || 0;
+    if (rank && (!bestRank || rank < bestRank)) {
+      best = candidate;
+      bestRank = rank;
+    }
+  }
+  return best || candidates[0] || lower;
+}
+
+export function getWordForms(rawWord) {
+  const lower = String(rawWord || "").trim().toLowerCase();
+  if (!isInflectableWord(lower)) return lower ? [lower] : [];
+
+  const candidateBases = inflectionBases(lower);
+  const bases = candidateBases.length ? candidateBases : [lower];
+  const forms = new Set([lower]);
+  for (const base of bases) {
+    for (const form of regularInflections(base)) forms.add(form);
+    for (const form of IRREGULAR_FORMS.get(base) || []) forms.add(form);
+    const irregularLemma = IRREGULAR_LEMMAS.get(base);
+    if (irregularLemma) {
+      forms.add(irregularLemma);
+      for (const form of IRREGULAR_FORMS.get(irregularLemma) || []) forms.add(form);
+    }
+  }
+  return [...forms];
+}
+
 function candidateLemmas(lower) {
   const cands = [];
   if (IRREGULAR_LEMMAS.has(lower)) cands.push(IRREGULAR_LEMMAS.get(lower));

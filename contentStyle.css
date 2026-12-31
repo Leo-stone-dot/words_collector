@@ -63,6 +63,16 @@
   background: linear-gradient(180deg, transparent 66%, rgb(245 158 11 / 18%) 66%);
 }
 
+.wc-mark[data-wc-kind="word"].wc-mark-familiar {
+  border-bottom: 1px dashed #a8a29e;
+  background: none;
+  opacity: 0.68;
+}
+
+.wc-mark[data-wc-kind="word"].wc-mark-familiar:hover {
+  opacity: 1;
+}
+
 .wc-mark[data-wc-kind="sentence"] {
   text-decoration: underline wavy #7166bd;
   text-decoration-thickness: 1.5px;
@@ -265,6 +275,10 @@
 #wc-tooltip .wc-tip-btn:disabled {
   cursor: wait;
   opacity: 0.5;
+}
+
+#wc-tooltip .wc-tip-btn[hidden] {
+  display: none;
 }
 
 #wc-tooltip .wc-ctx-meaning {

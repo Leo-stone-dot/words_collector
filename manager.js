@@ -232,6 +232,19 @@ function buildRowInnerHtml(item) {
     : `<span class="source-title muted">${escapeHtml(source.title)}</span>`;
   const isoTime = safeIsoTime(item.createdAt);
   const timeAttr = isoTime ? ` datetime="${escapeAttr(isoTime)}"` : "";
+  const reviewText = item.reviewCount > 0 ? " · " + item.reviewCount + " 次复习" : "";
+  const learningBadge = item.kind === "word" && (item.learningStatus !== "learning" || item.reviewCount > 0)
+    ? '<span class="learning-badge learning-' + item.learningStatus + '" title="连续认识 ' + (item.knownStreak || 0) + ' 次">' +
+      (item.learningStatus === "known" ? "已掌握 · 暂停标记" : item.learningStatus === "familiar" ? "已熟悉 · 弱化提示" : "学习中") +
+      reviewText + "</span>"
+    : "";
+  const learningAction = item.kind !== "word"
+    ? ""
+    : item.learningStatus === "known"
+      ? '<button class="row-btn" data-action="reset-learning" data-key="' + escapeAttr(key) + '" title="恢复常规网页提示">恢复提示</button>'
+      : item.learningStatus === "familiar"
+        ? '<button class="row-btn" data-action="master" data-key="' + escapeAttr(key) + '" title="已掌握并暂停网页标记">掌握</button>'
+        : '<button class="row-btn" data-action="familiarize" data-key="' + escapeAttr(key) + '" title="标记为熟悉并减弱网页提示">标熟</button>';
 
   return `
     <td class="cell-check">
@@ -239,6 +252,7 @@ function buildRowInnerHtml(item) {
     </td>
     <td class="cell-kind" data-label="类型"><span class="tag ${escapeAttr(item.kind)}">${escapeHtml(kindLabel(item.kind))}</span></td>
     <td class="cell-text" data-label="原文">
+      ${learningBadge}
       <div class="entry-text-row">
         <div class="entry-text-wrap">
           <div class="entry-text">${escapeHtml(item.text)}</div>
@@ -259,6 +273,7 @@ function buildRowInnerHtml(item) {
     <td class="cell-time" data-label="收藏时间"><time${timeAttr}>${escapeHtml(formatTime(item.createdAt))}</time></td>
     <td class="cell-actions" data-label="操作">
       <div class="row-actions">
+        ${learningAction}
         <button class="row-btn" data-action="edit" data-key="${escapeAttr(key)}" type="button" title="编辑释义与笔记">编辑</button>
         <button class="row-btn" data-action="retranslate" data-key="${escapeAttr(key)}" type="button" title="用本地 AI 重新翻译">重译</button>
         <button class="row-btn" data-action="copy" data-key="${escapeAttr(key)}" type="button" title="复制原文与翻译">复制</button>
@@ -662,6 +677,41 @@ $("rows").addEventListener("click", async (e) => {
     return;
   }
 
+  if (action === "familiarize" || action === "master" || action === "reset-learning") {
+    const status = action === "familiarize" ? "familiar" : action === "master" ? "known" : "reset";
+    btn.disabled = true;
+    try {
+      const res = await sendMessage({
+        type: "SET_VOCAB_STATE",
+        word: item.text,
+        lemma: item.lemma || "",
+        status
+      });
+      if (!res?.ok) throw new Error(res?.error || "更新学习状态失败");
+      const updated = {
+        ...item,
+        learningStatus: res.learningStatus || "learning",
+        masteryLevel: res.masteryLevel || 0,
+        reviewCount: res.reviewCount || 0,
+        knownStreak: res.knownStreak || 0,
+        lastReviewedAt: res.lastReviewedAt || 0
+      };
+      loadedItems.set(key, updated);
+      const tr = $("rows").querySelector(`tr[data-key="${CSS.escape(key)}"]`);
+      if (tr) tr.innerHTML = buildRowInnerHtml(updated);
+      setStatus(
+        status === "known" ? "已标记为掌握，网页提示已暂停。" :
+        status === "familiar" ? "已标记为熟悉，网页提示已减弱。" :
+        "已恢复常规网页提示。"
+      );
+    } catch (error) {
+      setStatus(String(error?.message || error));
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+
   if (action === "retranslate") {
     btn.disabled = true;
     const prevLabel = btn.textContent;
@@ -996,6 +1046,7 @@ $("retranslateCancel").addEventListener("click", () => {
 let _studyDeck = [];
 let _studyIndex = 0;
 let _studyRevealed = false;
+let _studyReviewedCount = 0;
 
 function renderStudyCard() {
   if (!_studyDeck.length) return;
@@ -1043,6 +1094,8 @@ function renderStudyCard() {
   $("studySource").textContent = src.host ? `来源：${src.title} (${src.host})` : "";
   $("studyBack").hidden = !_studyRevealed;
   $("studyReveal").hidden = _studyRevealed;
+  $("studyRating").hidden = !(_studyRevealed && item.kind === "word");
+  for (const btn of document.querySelectorAll("[data-study-rating]")) btn.disabled = false;
   $("studyPrev").disabled = _studyIndex <= 0;
   $("studyNext").textContent = _studyIndex >= _studyDeck.length - 1 ? "完成复习" : "下一条 →";
 }
@@ -1080,6 +1133,7 @@ async function openStudyMode() {
   _studyDeck = deck;
   _studyIndex = 0;
   _studyRevealed = false;
+  _studyReviewedCount = 0;
   renderStudyCard();
   $("studyDialog").showModal();
   $("studyStage").focus();
@@ -1110,7 +1164,36 @@ $("studyNext").addEventListener("click", () => {
     renderStudyCard();
   } else {
     $("studyDialog").close();
-    setStatus(`已完成 ${_studyDeck.length} 条闪卡复习！`);
+    setStatus(`已完成 ${_studyDeck.length} 条闪卡复习，记录 ${_studyReviewedCount} 次学习反馈。`);
+  }
+});
+
+$("studyRating").addEventListener("click", async (e) => {
+  const btn = e.target?.closest?.("button[data-study-rating]");
+  const item = _studyDeck[_studyIndex];
+  if (!btn || !item || item.kind !== "word") return;
+  const rating = btn.dataset.studyRating;
+  for (const ratingBtn of document.querySelectorAll("[data-study-rating]")) ratingBtn.disabled = true;
+  try {
+    const res = await sendMessage({
+      type: "REVIEW_WORD",
+      word: item.text,
+      lemma: item.lemma || "",
+      rating
+    });
+    if (!res?.ok) throw new Error(res?.error || "记录复习结果失败");
+    _studyReviewedCount++;
+    if (_studyIndex < _studyDeck.length - 1) {
+      _studyIndex++;
+      _studyRevealed = false;
+      renderStudyCard();
+    } else {
+      $("studyDialog").close();
+      setStatus(`已完成复习，并记录 ${_studyReviewedCount} 次学习反馈。`);
+    }
+  } catch (error) {
+    setStatus(String(error?.message || error));
+    for (const ratingBtn of document.querySelectorAll("[data-study-rating]")) ratingBtn.disabled = false;
   }
 });
 

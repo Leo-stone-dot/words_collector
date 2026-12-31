@@ -64,7 +64,7 @@ test("收藏后，同页各处、已打开页面、新页面和刷新后均高�
     await chrome.tabs.sendMessage(tab.id, { type: "CONTEXT_ADD", kind: "word", selectionText: "orchard" });
   }, app.origin + "/source");
   await expect(words(source)).toHaveCount(2);
-  await expect(words(other)).toHaveCount(2);
+  await expect(words(other)).toHaveCount(3);
   expect(await words(other).first().evaluate(el => getComputedStyle(el).borderBottomStyle)).toBe("solid");
   const list = await app.send({ type: "LIST_ENTRIES", kind: "word" });
   await app.send({ type: "UPDATE_TRANSLATION", kind: "word", id: list.items[0].id,
@@ -705,4 +705,74 @@ test("词汇量结果先预览，点击应用才保存，空答案会被拒绝",
   settings = (await app.send({ type: "GET_SETTINGS" })).settings;
   expect(settings.vocabSize).toBeGreaterThanOrEqual(500);
   expect(settings.autoRecommendEnabled).toBe(false);
+});
+
+test("收藏词覆盖常见屈折形式，但不把派生词扩展成另一个词", async ({ app }) => {
+  const add = (text, pageUrl) => app.send({
+    type: "ADD_ENTRY", kind: "word", text, pageUrl, pageTitle: "morphology",
+    translation: "测试释义", provider: "测试词库"
+  });
+
+  await add("walk", "https://example.com/walk");
+  const duplicate = await add("walked", "https://example.com/walk");
+  expect(duplicate.item.duplicated).toBe(true);
+
+  const page = await app.visit("/morph-walk", "<main><p>walk walks walked walking walker</p></main>");
+  await expect(words(page)).toHaveText(["walk", "walks", "walked", "walking"]);
+
+  await add("follower", "https://example.com/follower");
+  const derived = await app.visit("/morph-follower", "<main><p>follower followers followed following</p></main>");
+  await expect(words(derived)).toHaveText(["follower", "followers"]);
+});
+
+test("收藏词可减弱、暂停和恢复网页提示，管理页显示学习状态", async ({ app }) => {
+  await app.send({
+    type: "ADD_ENTRY", kind: "word", text: "orchard", pageUrl: "https://example.com/orchard",
+    translation: "果园", provider: "测试词库"
+  });
+  const page = await app.visit("/learning-word", "<main><p>orchard</p></main>");
+  await expect(words(page)).toHaveCount(1);
+
+  await words(page).hover();
+  await page.locator('#wc-tooltip button[data-wc-action="familiar-word"]').click();
+  await expect(page.locator(".wc-mark.wc-mark-familiar")).toHaveCount(1);
+
+  await app.manager.reload();
+  await expect(app.manager.locator("#rows")).toContainText("已熟悉");
+  await app.manager.locator('#rows button[data-action="master"]').click();
+  await expect(app.manager.locator("#rows")).toContainText("已掌握");
+  await expect(words(page)).toHaveCount(0);
+
+  await app.manager.locator('#rows button[data-action="reset-learning"]').click();
+  await expect(words(page)).toHaveCount(1);
+  await expect(page.locator(".wc-mark.wc-mark-familiar")).toHaveCount(0);
+});
+
+test("闪卡认识反馈累计复习次数并逐步从熟悉变为掌握", async ({ app }) => {
+  await app.send({
+    type: "ADD_ENTRY", kind: "word", text: "ephemeral", pageUrl: "https://example.com/study",
+    translation: "短暂的", provider: "测试词库"
+  });
+
+  const reviewKnownOnce = async () => {
+    await app.manager.locator("#openStudy").click();
+    await expect(app.manager.locator("#studyDialog")).toBeVisible();
+    await app.manager.locator("#studyReveal").click();
+    await app.manager.locator('#studyRating button[data-study-rating="known"]').click();
+    await expect(app.manager.locator("#studyDialog")).toBeHidden();
+  };
+
+  await app.manager.reload();
+  await reviewKnownOnce();
+  let states = await app.send({ type: "LIST_VOCAB_STATES", status: "familiar" });
+  expect(states.items[0].reviewCount).toBe(1);
+  expect(states.items[0].knownStreak).toBe(1);
+
+  await reviewKnownOnce();
+  states = await app.send({ type: "LIST_VOCAB_STATES", status: "known" });
+  expect(states.items[0].reviewCount).toBe(2);
+  expect(states.items[0].knownStreak).toBe(2);
+
+  const page = await app.visit("/after-study", "<main><p>ephemeral</p></main>");
+  await expect(words(page)).toHaveCount(0);
 });
