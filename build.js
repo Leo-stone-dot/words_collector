@@ -1,4 +1,5 @@
-const isDev = process.argv.includes("--dev");
+const isRelease = process.argv.includes("--release");
+const isDev = !isRelease;
 
 require("esbuild").build({
   entryPoints: ["src/background.js", "src/offscreen.js", "manager.js"],

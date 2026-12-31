@@ -714,6 +714,10 @@ progress::-webkit-progress-value {
   word-break: break-word;
 }
 
+.debug-scope {
+  margin: 0 20px 10px;
+}
+
 .learning-badge.learning-known {
   background: #ecfdf3;
   color: #067647;

@@ -19,6 +19,7 @@
           <button id="openStudy" class="btn accent" type="button">闪卡复习</button>
           <button id="openAdd" class="btn" type="button">+ 添加</button>
           <button id="openRepair" class="btn ghost" type="button">修复词库</button>
+          <button id="openDebug" class="btn ghost" type="button" hidden>Debug</button>
           <button id="importBtn" class="btn ghost" type="button">导入 JSON</button>
           <input id="importFile" type="file" accept="application/json,.json" hidden />
           <button id="exportCsv" class="btn ghost" type="button">导出 CSV</button>
@@ -197,7 +198,6 @@
                 <option value="2">≥2 个页面遇见</option>
                 <option value="3">≥3 个页面遇见</option>
               </select>
-              <button id="openEncounterDebug" class="btn ghost" type="button" hidden>Debug</button>
             </div>
           </div>
           <div id="encounterList" class="encounter-list"></div>
@@ -256,21 +256,29 @@
     </dialog>
 
     <!-- Confirm Dialog -->
-    <dialog id="encounterDebugDialog" class="modal-dialog modal-dialog--lg" aria-labelledby="encounterDebugTitle">
+    <dialog id="debugDialog" class="modal-dialog modal-dialog--lg" aria-labelledby="debugTitle">
       <div class="modal-card">
         <div class="modal-head">
           <div>
-            <h2 id="encounterDebugTitle">高频遇见 Debug</h2>
-            <p class="repair-intro">此页面只显示诊断元数据，不包含翻译、笔记或正文语境。也可在控制台调用 <code>WC_DEBUG.encounters()</code>。</p>
+            <h2 id="debugTitle">Words Collector Debug</h2>
+            <p class="repair-intro">通用诊断快照，不包含翻译、笔记或正文语境。控制台可使用 <code>WC_DEBUG.snapshot()</code>、<code>WC_DEBUG.library()</code> 和 <code>WC_DEBUG.encounters()</code>。</p>
           </div>
-          <button id="encounterDebugCloseX" class="icon-btn" type="button" aria-label="关闭">×</button>
+          <button id="debugCloseX" class="icon-btn" type="button" aria-label="关闭">×</button>
         </div>
-        <div id="encounterDebugSummary" class="repair-summary">正在读取…</div>
-        <pre id="encounterDebugOutput" class="debug-output"></pre>
+        <div class="filter-group debug-scope">
+          <label for="debugScope">诊断范围</label>
+          <select id="debugScope" class="select">
+            <option value="snapshot">运行总览</option>
+            <option value="encounters">高频遇见与页面布局</option>
+            <option value="library">词库与重复项</option>
+          </select>
+        </div>
+        <div id="debugSummary" class="repair-summary">正在读取…</div>
+        <pre id="debugOutput" class="debug-output"></pre>
         <div class="modal-foot">
-          <button id="encounterDebugRefresh" class="btn ghost" type="button">刷新</button>
+          <button id="debugRefresh" class="btn ghost" type="button">刷新</button>
           <span class="repair-footer-spacer"></span>
-          <button id="encounterDebugClose" class="btn dark" type="button">关闭</button>
+          <button id="debugClose" class="btn dark" type="button">关闭</button>
         </div>
       </div>
     </dialog>

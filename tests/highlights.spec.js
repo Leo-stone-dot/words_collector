@@ -839,11 +839,23 @@ test("高频遇见的长标题不会把操作按钮挤出卡片", async ({ app }
   expect(actionsBox.x + actionsBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width + 1);
 });
 
-test("正式构建关闭 Debug 入口、全局对象和诊断消息", async ({ app }) => {
+test("Debug 构建开关控制通用入口、全局对象和诊断消息", async ({ app }) => {
   await app.manager.reload();
-  expect(await app.manager.locator("#openEncounterDebug").count()).toBe(0);
-  expect(await app.manager.locator("#encounterDebugDialog").count()).toBe(0);
-  expect(await app.manager.evaluate(() => typeof window.WC_DEBUG)).toBe("undefined");
-  const res = await app.send({ type: "GET_ENCOUNTER_DIAGNOSTICS" });
-  expect(res.ok).toBe(false);
+  if (process.env.WC_RELEASE === "1") {
+    expect(await app.manager.locator("#openDebug").count()).toBe(0);
+    expect(await app.manager.locator("#debugDialog").count()).toBe(0);
+    expect(await app.manager.evaluate(() => typeof window.WC_DEBUG)).toBe("undefined");
+    expect((await app.send({ type: "GET_ENCOUNTER_DIAGNOSTICS" })).ok).toBe(false);
+    expect((await app.send({ type: "GET_DEBUG_SNAPSHOT" })).ok).toBe(false);
+    return;
+  }
+
+  await app.manager.locator("#openDebug").click();
+  await expect(app.manager.locator("#debugDialog")).toBeVisible();
+  await expect(app.manager.locator("#debugSummary")).toContainText("版本");
+  expect(await app.manager.evaluate(() => typeof window.WC_DEBUG.snapshot)).toBe("function");
+  const snapshot = await app.send({ type: "GET_DEBUG_SNAPSHOT" });
+  expect(snapshot.ok).toBe(true);
+  expect(snapshot.version).toBeTruthy();
+  expect(snapshot.counts).toBeTruthy();
 });

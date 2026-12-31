@@ -1,11 +1,13 @@
 {
   "name": "words_collector",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "private": true,
   "scripts": {
     "build": "node build.js",
     "build:dev": "node build.js --dev",
-    "test": "npm run build && playwright test"
+    "build:release": "node build.js --release",
+    "test": "npm run build && playwright test",
+    "test:release": "npm run build:release && WC_RELEASE=1 playwright test -g 'Debug 构建'"
   },
   "dependencies": {
     "@mlc-ai/web-llm": "^0.2.85",

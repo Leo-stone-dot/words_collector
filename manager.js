@@ -1363,41 +1363,85 @@ async function getEncounterDebugPayload() {
   return { ...res, ui: getEncounterUiDiagnostics() };
 }
 
-async function refreshEncounterDebug() {
-  $("encounterDebugSummary").textContent = "正在读取…";
+async function getDebugSnapshotPayload() {
+  const res = await sendMessage({ type: "GET_DEBUG_SNAPSHOT" });
+  if (!res?.ok) throw new Error(res?.error || "读取运行快照失败");
+  return { ...res, ui: getEncounterUiDiagnostics() };
+}
+
+async function getLibraryDebugPayload() {
+  const res = await sendMessage({ type: "ANALYZE_LIBRARY_REPAIR" });
+  if (!res?.ok) throw new Error(res?.error || "读取词库诊断失败");
+  return { ...res, ui: getEncounterUiDiagnostics() };
+}
+
+async function refreshDebug() {
+  const scope = $("debugScope").value;
+  $("debugSummary").textContent = "正在读取…";
   try {
-    const data = await getEncounterDebugPayload();
-    const zeroSize = data.ui.rows.filter((row) => !row.actions?.width || !row.actions?.height).length;
-    $("encounterDebugSummary").textContent =
-      "原始遇见 " + data.rawEncounters.length + "，符合当前筛选 " + data.listedTotal +
-      "，收藏词 " + data.words.length + "，学习状态 " + data.states.length +
-      "；难度门槛 " + data.settings.recommendThreshold +
-      "。DOM 行 " + data.ui.rowCount + "，缺少按钮组 " + data.ui.rowsWithoutActions +
-      "，按钮组尺寸为 0 " + zeroSize + "。";
-    const sample = {
-      ...data,
-      rawEncounters: data.rawEncounters.slice(0, 50),
-      listedEncounters: data.listedEncounters.slice(0, 50)
-    };
-    $("encounterDebugOutput").textContent = JSON.stringify(sample, null, 2);
+    if (scope === "encounters") {
+      const data = await getEncounterDebugPayload();
+      const zeroSize = data.ui.rows.filter((row) => !row.actions?.width || !row.actions?.height).length;
+      $("debugSummary").textContent =
+        "原始遇见 " + data.rawEncounters.length + "，符合当前筛选 " + data.listedTotal +
+        "，收藏词 " + data.words.length + "，学习状态 " + data.states.length +
+        "；难度门槛 " + data.settings.recommendThreshold +
+        "。DOM 行 " + data.ui.rowCount + "，缺少按钮组 " + data.ui.rowsWithoutActions +
+        "，按钮组尺寸为 0 " + zeroSize + "。";
+      const sample = {
+        ...data,
+        rawEncounters: data.rawEncounters.slice(0, 50),
+        listedEncounters: data.listedEncounters.slice(0, 50)
+      };
+      $("debugOutput").textContent = JSON.stringify(sample, null, 2);
+    } else if (scope === "library") {
+      const data = await getLibraryDebugPayload();
+      $("debugSummary").textContent =
+        "单词 " + data.totalWords + "，缺词形字段 " + data.missingMetadata +
+        "，重复组 " + data.duplicateGroups.length + "，可清理冗余 " + data.redundantCount + "。";
+      const sample = {
+        ...data,
+        duplicateGroups: data.duplicateGroups.slice(0, 30).map((group) => ({
+          ...group,
+          items: group.items.slice(0, 10)
+        }))
+      };
+      $("debugOutput").textContent = JSON.stringify(sample, null, 2);
+    } else {
+      const data = await getDebugSnapshotPayload();
+      $("debugSummary").textContent =
+        "版本 " + data.version + "，DB v" + data.dbVersion + "，单词 " + data.counts.words +
+        "，句子 " + data.counts.sentences + "，遇见 " + data.counts.encounters +
+        "，known " + data.counts.known + "，ignored " + data.counts.ignored +
+        "；重复组 " + data.repair.duplicateGroups.length + "。";
+      $("debugOutput").textContent = JSON.stringify(data, null, 2);
+    }
   } catch (error) {
-    $("encounterDebugSummary").textContent = String(error?.message || error);
+    $("debugSummary").textContent = String(error?.message || error);
   }
 }
 
 if (__WC_DEV__) {
-  window.WC_DEBUG = { encounters: getEncounterDebugPayload };
-  $("openEncounterDebug").hidden = false;
-  $("openEncounterDebug").addEventListener("click", () => {
-    if (!$("encounterDebugDialog").open) $("encounterDebugDialog").showModal();
-    refreshEncounterDebug();
+  window.WC_DEBUG = {
+    snapshot: getDebugSnapshotPayload,
+    library: getLibraryDebugPayload,
+    encounters: getEncounterDebugPayload,
+    settings: () => sendMessage({ type: "GET_SETTINGS" }),
+    counts: () => sendMessage({ type: "GET_COUNTS" }),
+    ui: getEncounterUiDiagnostics
+  };
+  $("openDebug").hidden = false;
+  $("openDebug").addEventListener("click", () => {
+    if (!$("debugDialog").open) $("debugDialog").showModal();
+    refreshDebug();
   });
-  $("encounterDebugRefresh").addEventListener("click", refreshEncounterDebug);
-  $("encounterDebugClose").addEventListener("click", () => $("encounterDebugDialog").close());
-  $("encounterDebugCloseX").addEventListener("click", () => $("encounterDebugDialog").close());
+  $("debugRefresh").addEventListener("click", refreshDebug);
+  $("debugScope").addEventListener("change", refreshDebug);
+  $("debugClose").addEventListener("click", () => $("debugDialog").close());
+  $("debugCloseX").addEventListener("click", () => $("debugDialog").close());
 } else {
-  $("openEncounterDebug").remove();
-  $("encounterDebugDialog").remove();
+  $("openDebug").remove();
+  $("debugDialog").remove();
 }
 
 $("profileMinEncounters").addEventListener("change", async (e) => {
@@ -1860,8 +1904,7 @@ function applyHashFilter() {
   } else if (hash === "encounters") {
     switchView("encounters");
   } else if (__WC_DEV__ && hash === "debug") {
-    switchView("encounters");
-    window.setTimeout(() => $("openEncounterDebug").click(), 400);
+    window.setTimeout(() => $("openDebug").click(), 100);
   } else if (hash === "vocab-test") {
     // 消费一次性锚点，避免刷新页面时反复弹出词汇量评估弹窗
     history.replaceState(null, "", `${location.pathname}${location.search}`);

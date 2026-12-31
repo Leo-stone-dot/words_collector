@@ -10,7 +10,7 @@ Words Collector 是一个 Manifest V3 浏览器扩展，用来在英文阅读中
 - 使用 WebLLM 在浏览器本地运行 Qwen2.5-1.5B 翻译模型，也可查询 Free Dictionary API 补全词典信息。
 - 在管理页搜索、筛选、编辑、批量删除、导入和导出词条；闪卡的“不认识 / 模糊 / 认识”反馈会累计复习次数并更新熟悉度。
 - “修复词库”可预检并合并重复词形，合并前保留来源快照，支持撤销上次合并；也可批量重译勾选词条。
-- 开发版的“高频遇见”页 Debug 入口（或 manager.html#debug）显示脱敏统计与按钮布局；扩展页面控制台可通过 WC_DEBUG.encounters() 读取完整诊断数据。
+- Debug 入口（或 manager.html#debug）提供运行快照、词库重复项和高频遇见布局诊断；控制台可使用 WC_DEBUG.snapshot()、WC_DEBUG.library() 和 WC_DEBUG.encounters()。
 - 通过自适应词汇量测试估计词汇量，标记超出当前水平的单词，并统计它们在不同网页中的遇见次数。
 - 支持全局或按站点暂停高亮。
 
@@ -29,8 +29,8 @@ npm run build
 
 本地 AI 翻译需要设备支持 WebGPU。首次准备模型时会下载模型文件；不使用本地模型时，已有词库、导入导出、高亮和复习功能仍可正常使用。
 
-- 正式构建使用 npm run build，不包含 Debug 入口和诊断消息接口。
-- 开发排查使用 npm run build:dev，才会启用 WC_DEBUG 与 manager.html#debug。
+- 平时使用 npm run build，默认保留 Debug 与 WC_DEBUG。
+- 发布使用 npm run build:release，才会移除 Debug 入口和诊断消息接口；可用 npm run test:release 验证发布构建。
 
 ## 测试
 

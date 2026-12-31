@@ -1100,7 +1100,42 @@ async function getEncounterDiagnostics() {
   };
 }
 
-if (__WC_DEV__) globalThis.WC_DEBUG = { encounters: getEncounterDiagnostics };
+async function getDebugSnapshot() {
+  const [settings, counts, repair] = await Promise.all([
+    getSettings(),
+    getCounts(),
+    analyzeLibraryRepair()
+  ]);
+  return {
+    generatedAt: new Date().toISOString(),
+    version: chrome.runtime.getManifest().version,
+    dbVersion: db.verno,
+    settings,
+    counts,
+    repair: {
+      totalWords: repair.totalWords,
+      missingMetadata: repair.missingMetadata,
+      duplicateGroups: repair.duplicateGroups.map((group) => ({
+        key: group.key,
+        exact: group.exact,
+        surfaceForms: group.surfaceForms,
+        count: group.items.length
+      })),
+      redundantCount: repair.redundantCount
+    }
+  };
+}
+
+if (__WC_DEV__) {
+  globalThis.WC_DEBUG = {
+    ping: () => ({ ok: true, version: chrome.runtime.getManifest().version, dev: true }),
+    snapshot: getDebugSnapshot,
+    settings: getSettings,
+    counts: getCounts,
+    library: analyzeLibraryRepair,
+    encounters: getEncounterDiagnostics
+  };
+}
 
 // ---- Adaptive Vocabulary Test, States & Personal Encounter Tracking ----
 
@@ -2037,6 +2072,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
       if (__WC_DEV__ && type === "GET_ENCOUNTER_DIAGNOSTICS") {
         const r = await getEncounterDiagnostics();
+        sendResponse({ ok: true, ...r });
+        return;
+      }
+      if (__WC_DEV__ && type === "GET_DEBUG_SNAPSHOT") {
+        const r = await getDebugSnapshot();
         sendResponse({ ok: true, ...r });
         return;
       }
