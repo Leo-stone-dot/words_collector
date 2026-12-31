@@ -197,6 +197,7 @@
                 <option value="2">≥2 个页面遇见</option>
                 <option value="3">≥3 个页面遇见</option>
               </select>
+              <button id="openEncounterDebug" class="btn ghost" type="button">Debug</button>
             </div>
           </div>
           <div id="encounterList" class="encounter-list"></div>
@@ -255,6 +256,25 @@
     </dialog>
 
     <!-- Confirm Dialog -->
+    <dialog id="encounterDebugDialog" class="modal-dialog modal-dialog--lg" aria-labelledby="encounterDebugTitle">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <h2 id="encounterDebugTitle">高频遇见 Debug</h2>
+            <p class="repair-intro">此页面只显示诊断元数据，不包含翻译、笔记或正文语境。也可在控制台调用 <code>WC_DEBUG.encounters()</code>。</p>
+          </div>
+          <button id="encounterDebugCloseX" class="icon-btn" type="button" aria-label="关闭">×</button>
+        </div>
+        <div id="encounterDebugSummary" class="repair-summary">正在读取…</div>
+        <pre id="encounterDebugOutput" class="debug-output"></pre>
+        <div class="modal-foot">
+          <button id="encounterDebugRefresh" class="btn ghost" type="button">刷新</button>
+          <span class="repair-footer-spacer"></span>
+          <button id="encounterDebugClose" class="btn dark" type="button">关闭</button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="repairDialog" class="modal-dialog modal-dialog--lg" aria-labelledby="repairTitle">
       <div class="modal-card repair-card">
         <div class="modal-head">

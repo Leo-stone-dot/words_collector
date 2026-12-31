@@ -1320,6 +1320,81 @@ $("encounterMinFilter").addEventListener("change", () => {
   loadVocabProfileAndEncounters().catch((e) => setStatus(String(e?.message || e)));
 });
 
+function encounterRectInfo(el) {
+  if (!el) return null;
+  const rect = el.getBoundingClientRect();
+  const style = getComputedStyle(el);
+  return {
+    x: Math.round(rect.x), y: Math.round(rect.y),
+    width: Math.round(rect.width), height: Math.round(rect.height),
+    display: style.display, visibility: style.visibility, opacity: style.opacity
+  };
+}
+
+function getEncounterUiDiagnostics() {
+  const rows = [...document.querySelectorAll("#encounterList .encounter-item")];
+  return {
+    url: location.href.replace(/#.*$/, ""),
+    viewport: { width: innerWidth, height: innerHeight },
+    activeView: _activeView,
+    minPagesFilter: $("encounterMinFilter").value,
+    listHidden: $("encountersView").hidden,
+    emptyHidden: $("encounterEmpty").hidden,
+    rowCount: rows.length,
+    rowsWithoutActions: rows.filter((row) => !row.querySelector(".encounter-actions")).length,
+    listRect: encounterRectInfo($("encounterList")),
+    rows: rows.slice(0, 100).map((row) => ({
+      lemma: row.dataset.lemma || "",
+      row: encounterRectInfo(row),
+      actions: encounterRectInfo(row.querySelector(".encounter-actions")),
+      buttonCount: row.querySelectorAll("button[data-enc-action]").length,
+      buttons: [...row.querySelectorAll("button[data-enc-action]")].map((btn) => ({
+        action: btn.dataset.encAction,
+        hidden: btn.hidden,
+        rect: encounterRectInfo(btn)
+      }))
+    }))
+  };
+}
+
+async function getEncounterDebugPayload() {
+  const res = await sendMessage({ type: "GET_ENCOUNTER_DIAGNOSTICS" });
+  if (!res?.ok) throw new Error(res?.error || "读取诊断数据失败");
+  return { ...res, ui: getEncounterUiDiagnostics() };
+}
+
+async function refreshEncounterDebug() {
+  $("encounterDebugSummary").textContent = "正在读取…";
+  try {
+    const data = await getEncounterDebugPayload();
+    const zeroSize = data.ui.rows.filter((row) => !row.actions?.width || !row.actions?.height).length;
+    $("encounterDebugSummary").textContent =
+      "原始遇见 " + data.rawEncounters.length + "，符合当前筛选 " + data.listedTotal +
+      "，收藏词 " + data.words.length + "，学习状态 " + data.states.length +
+      "；难度门槛 " + data.settings.recommendThreshold +
+      "。DOM 行 " + data.ui.rowCount + "，缺少按钮组 " + data.ui.rowsWithoutActions +
+      "，按钮组尺寸为 0 " + zeroSize + "。";
+    const sample = {
+      ...data,
+      rawEncounters: data.rawEncounters.slice(0, 50),
+      listedEncounters: data.listedEncounters.slice(0, 50)
+    };
+    $("encounterDebugOutput").textContent = JSON.stringify(sample, null, 2);
+  } catch (error) {
+    $("encounterDebugSummary").textContent = String(error?.message || error);
+  }
+}
+
+window.WC_DEBUG = { encounters: getEncounterDebugPayload };
+
+$("openEncounterDebug").addEventListener("click", () => {
+  if (!$("encounterDebugDialog").open) $("encounterDebugDialog").showModal();
+  refreshEncounterDebug();
+});
+$("encounterDebugRefresh").addEventListener("click", refreshEncounterDebug);
+$("encounterDebugClose").addEventListener("click", () => $("encounterDebugDialog").close());
+$("encounterDebugCloseX").addEventListener("click", () => $("encounterDebugDialog").close());
+
 $("profileMinEncounters").addEventListener("change", async (e) => {
   const minEncounters = Number(e.target.value || 1);
   const res = await sendMessage({ type: "UPDATE_SETTINGS", settings: { minEncounters } });
@@ -1779,6 +1854,9 @@ function applyHashFilter() {
     $("kind").value = hash;
   } else if (hash === "encounters") {
     switchView("encounters");
+  } else if (hash === "debug") {
+    switchView("encounters");
+    window.setTimeout(() => $("openEncounterDebug").click(), 400);
   } else if (hash === "vocab-test") {
     // 消费一次性锚点，避免刷新页面时反复弹出词汇量评估弹窗
     history.replaceState(null, "", `${location.pathname}${location.search}`);

@@ -813,3 +813,28 @@ test("词库修复可按词形合并重复、保留来源并撤销", async ({ ap
   expect(listed.total).toBe(5);
   await expect(app.manager.locator("#repairUndo")).toBeHidden();
 });
+
+test("高频遇见的长标题不会把操作按钮挤出卡片", async ({ app }) => {
+  await app.send({
+    type: "UPDATE_SETTINGS",
+    settings: { autoRecommendEnabled: true, recommendThreshold: 4000, minEncounters: 1 }
+  });
+  await app.send({
+    type: "ANALYZE_PAGE_WORDS",
+    pageUrl: "https://example.com/long-title",
+    pageTitle: "LongUnbrokenSourceTitle".repeat(30),
+    words: [{ word: "ephemeral", context: "UnbrokenContext".repeat(30) }]
+  });
+
+  await app.manager.reload();
+  await app.manager.locator("#tabEncounters").click();
+  const row = app.manager.locator(".encounter-item").first();
+  const actions = row.locator(".encounter-actions");
+  await expect(actions).toBeVisible();
+
+  const listBox = await app.manager.locator("#encounterList").boundingBox();
+  const rowBox = await row.boundingBox();
+  const actionsBox = await actions.boundingBox();
+  expect(rowBox.width).toBeLessThanOrEqual(listBox.width + 1);
+  expect(actionsBox.x + actionsBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width + 1);
+});

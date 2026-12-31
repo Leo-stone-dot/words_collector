@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Words Collector",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "收藏网页中选中的单词/句子，用 WebLLM 本地 AI 翻译并在页面下划线标记，悬停查看释义、朗读与复习。",
   "icons": {
     "16": "icons/icon-16.png",

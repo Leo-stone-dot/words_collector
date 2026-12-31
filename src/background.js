@@ -1047,6 +1047,61 @@ async function getCounts() {
   };
 }
 
+function diagnosticEncounter(item) {
+  return {
+    lemma: item.lemma || "",
+    sampleWord: item.sampleWord || "",
+    rank: Number(item.rank) || 0,
+    pageCount: Number(item.pageCount) || 0,
+    totalCount: Number(item.totalCount) || 0,
+    lastSeenAt: Number(item.lastSeenAt) || 0,
+    pageKeyCount: Array.isArray(item.pageKeys) ? item.pageKeys.length : 0,
+    hasContext: Boolean(item.sampleContext),
+    hasPageTitle: Boolean(item.lastPageTitle)
+  };
+}
+
+async function getEncounterDiagnostics() {
+  const [settings, words, states, encounters, listed, counts] = await Promise.all([
+    getSettings(),
+    db.words.toArray(),
+    db.vocabStates.toArray(),
+    db.encounters.toArray(),
+    listEncounters({ limit: 5000, minPages: 1 }),
+    getCounts()
+  ]);
+  return {
+    generatedAt: new Date().toISOString(),
+    dbVersion: db.verno,
+    settings,
+    counts,
+    words: words.map((word) => ({
+      id: word.id,
+      text: word.text,
+      lemma: word.lemma || "",
+      morphLemma: word.morphLemma || "",
+      createdAt: word.createdAt || 0,
+      hasTranslation: Boolean(word.translation),
+      hasDetails: Boolean(word.details),
+      hasContext: Boolean(word.context)
+    })),
+    states: states.map((state) => ({
+      lemma: state.lemma,
+      status: state.status,
+      masteryLevel: state.masteryLevel || 0,
+      reviewCount: state.reviewCount || 0,
+      knownStreak: state.knownStreak || 0,
+      updatedAt: state.updatedAt || 0,
+      lastReviewedAt: state.lastReviewedAt || 0
+    })),
+    rawEncounters: encounters.map(diagnosticEncounter),
+    listedTotal: listed.total,
+    listedEncounters: listed.items.map(diagnosticEncounter)
+  };
+}
+
+globalThis.WC_DEBUG = { encounters: getEncounterDiagnostics };
+
 // ---- Adaptive Vocabulary Test, States & Personal Encounter Tracking ----
 
 function validateVocabTestAnswers(answers) {
@@ -1977,6 +2032,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           minPages: Number(msg?.minPages) || 1,
           q: msg?.q || ""
         });
+        sendResponse({ ok: true, ...r });
+        return;
+      }
+      if (type === "GET_ENCOUNTER_DIAGNOSTICS") {
+        const r = await getEncounterDiagnostics();
         sendResponse({ ok: true, ...r });
         return;
       }
