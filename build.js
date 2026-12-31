@@ -1,8 +1,12 @@
+const isDev = process.argv.includes("--dev");
+
 require("esbuild").build({
-  entryPoints: ["src/background.js", "src/offscreen.js"],
+  entryPoints: ["src/background.js", "src/offscreen.js", "manager.js"],
   bundle: true,
   format: "iife",
   outdir: "dist",
+  entryNames: "[name]",
   platform: "browser",
-  target: ["chrome130"]
+  target: ["chrome130"],
+  banner: { js: "var __WC_DEV__ = " + (isDev ? "true" : "false") + ";" }
 }).catch(() => process.exit(1));

@@ -1100,7 +1100,7 @@ async function getEncounterDiagnostics() {
   };
 }
 
-globalThis.WC_DEBUG = { encounters: getEncounterDiagnostics };
+if (__WC_DEV__) globalThis.WC_DEBUG = { encounters: getEncounterDiagnostics };
 
 // ---- Adaptive Vocabulary Test, States & Personal Encounter Tracking ----
 
@@ -2035,7 +2035,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: true, ...r });
         return;
       }
-      if (type === "GET_ENCOUNTER_DIAGNOSTICS") {
+      if (__WC_DEV__ && type === "GET_ENCOUNTER_DIAGNOSTICS") {
         const r = await getEncounterDiagnostics();
         sendResponse({ ok: true, ...r });
         return;

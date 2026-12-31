@@ -1385,15 +1385,20 @@ async function refreshEncounterDebug() {
   }
 }
 
-window.WC_DEBUG = { encounters: getEncounterDebugPayload };
-
-$("openEncounterDebug").addEventListener("click", () => {
-  if (!$("encounterDebugDialog").open) $("encounterDebugDialog").showModal();
-  refreshEncounterDebug();
-});
-$("encounterDebugRefresh").addEventListener("click", refreshEncounterDebug);
-$("encounterDebugClose").addEventListener("click", () => $("encounterDebugDialog").close());
-$("encounterDebugCloseX").addEventListener("click", () => $("encounterDebugDialog").close());
+if (__WC_DEV__) {
+  window.WC_DEBUG = { encounters: getEncounterDebugPayload };
+  $("openEncounterDebug").hidden = false;
+  $("openEncounterDebug").addEventListener("click", () => {
+    if (!$("encounterDebugDialog").open) $("encounterDebugDialog").showModal();
+    refreshEncounterDebug();
+  });
+  $("encounterDebugRefresh").addEventListener("click", refreshEncounterDebug);
+  $("encounterDebugClose").addEventListener("click", () => $("encounterDebugDialog").close());
+  $("encounterDebugCloseX").addEventListener("click", () => $("encounterDebugDialog").close());
+} else {
+  $("openEncounterDebug").remove();
+  $("encounterDebugDialog").remove();
+}
 
 $("profileMinEncounters").addEventListener("change", async (e) => {
   const minEncounters = Number(e.target.value || 1);
@@ -1854,7 +1859,7 @@ function applyHashFilter() {
     $("kind").value = hash;
   } else if (hash === "encounters") {
     switchView("encounters");
-  } else if (hash === "debug") {
+  } else if (__WC_DEV__ && hash === "debug") {
     switchView("encounters");
     window.setTimeout(() => $("openEncounterDebug").click(), 400);
   } else if (hash === "vocab-test") {

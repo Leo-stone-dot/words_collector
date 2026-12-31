@@ -838,3 +838,12 @@ test("高频遇见的长标题不会把操作按钮挤出卡片", async ({ app }
   expect(rowBox.width).toBeLessThanOrEqual(listBox.width + 1);
   expect(actionsBox.x + actionsBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width + 1);
 });
+
+test("正式构建关闭 Debug 入口、全局对象和诊断消息", async ({ app }) => {
+  await app.manager.reload();
+  expect(await app.manager.locator("#openEncounterDebug").count()).toBe(0);
+  expect(await app.manager.locator("#encounterDebugDialog").count()).toBe(0);
+  expect(await app.manager.evaluate(() => typeof window.WC_DEBUG)).toBe("undefined");
+  const res = await app.send({ type: "GET_ENCOUNTER_DIAGNOSTICS" });
+  expect(res.ok).toBe(false);
+});
