@@ -394,6 +394,15 @@ db.version(5).stores({
   });
 });
 
+db.version(6).stores({
+  entries: "++id, kind, createdAt, [kind+createdAt], text, pageUrl",
+  words: "++id, createdAt, text, pageUrl, pageKey, lemma, morphLemma",
+  sentences: "++id, createdAt, text, pageUrl, pageKey",
+  vocabStates: "lemma, status, updatedAt",
+  encounters: "lemma, pageCount, totalCount, lastSeenAt, rank",
+  repairBackups: "++id, createdAt"
+});
+
 async function getSettings() {
   try {
     const { wcSettings } = await chrome.storage.local.get("wcSettings");
@@ -852,6 +861,170 @@ async function exportAll() {
   words.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   sentences.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   return { version: 3, exportedAt: Date.now(), words, sentences };
+}
+
+function repairGroupKey(word) {
+  return String(
+    word.morphLemma ||
+    getInflectionalLemma(word.text) ||
+    normalizeMatchText(word.text, "word")
+  ).toLowerCase();
+}
+
+function repairKeeperScore(word) {
+  return (
+    (String(word.translation || "").trim() ? 8 : 0) +
+    (word.details ? 4 : 0) +
+    (String(word.context || "").trim() ? 2 : 0) +
+    (String(word.note || "").trim() ? 1 : 0) +
+    Math.min(1, (Number(word.createdAt) || 0) / 1e15)
+  );
+}
+
+async function analyzeLibraryRepair() {
+  const words = await db.words.toArray();
+  const groupsByKey = new Map();
+  let missingMetadata = 0;
+
+  for (const word of words) {
+    if (!word.lemma || !word.morphLemma) missingMetadata++;
+    const key = repairGroupKey(word);
+    if (!groupsByKey.has(key)) groupsByKey.set(key, []);
+    groupsByKey.get(key).push(word);
+  }
+
+  const duplicateGroups = [];
+  for (const [key, items] of groupsByKey) {
+    if (items.length < 2) continue;
+    items.sort((a, b) => repairKeeperScore(b) - repairKeeperScore(a) || (b.createdAt || 0) - (a.createdAt || 0));
+    const exact = new Set(items.map((item) => normalizeMatchText(item.text, "word"))).size === 1;
+    duplicateGroups.push({
+      key,
+      exact,
+      surfaceForms: [...new Set(items.map((item) => item.text))],
+      items
+    });
+  }
+  duplicateGroups.sort((a, b) => b.items.length - a.items.length || a.key.localeCompare(b.key));
+
+  const lastBackup = await db.repairBackups.orderBy("createdAt").reverse().first();
+  return {
+    totalWords: words.length,
+    missingMetadata,
+    duplicateGroups,
+    duplicateEntryCount: duplicateGroups.reduce((sum, group) => sum + group.items.length, 0),
+    redundantCount: duplicateGroups.reduce((sum, group) => sum + group.items.length - 1, 0),
+    lastRepair: lastBackup ? {
+      id: lastBackup.id,
+      createdAt: lastBackup.createdAt,
+      deletedCount: lastBackup.deletedWords?.length || 0
+    } : null
+  };
+}
+
+async function repairWordMetadata() {
+  const words = await db.words.toArray();
+  const toUpdate = [];
+  for (const word of words) {
+    const lemma = analyzeEnglishWord(word.text).lemma || "";
+    const morphLemma = getInflectionalLemma(word.text);
+    if (word.lemma !== lemma || word.morphLemma !== morphLemma) {
+      toUpdate.push({ ...word, lemma, morphLemma });
+    }
+  }
+  if (toUpdate.length) await db.words.bulkPut(toUpdate);
+  if (toUpdate.length) await notifyEntriesChanged();
+  return { repaired: toUpdate.length };
+}
+
+async function mergeDuplicateGroups(keepIds) {
+  const requestedIds = [...new Set((Array.isArray(keepIds) ? keepIds : []).map(Number).filter(Number.isInteger))];
+  if (!requestedIds.length) throw new Error("请选择要保留的词条");
+
+  let result = { mergedGroups: 0, deletedCount: 0, backupId: null };
+  await db.transaction("rw", db.words, db.repairBackups, async () => {
+    const allWords = await db.words.toArray();
+    const byId = new Map(allWords.map((word) => [word.id, word]));
+    const plans = [];
+    const deletedWords = [];
+    const keepersBefore = [];
+    const seenKeys = new Set();
+
+    for (const keepId of requestedIds) {
+      const keeper = byId.get(keepId);
+      if (!keeper) throw new Error("要保留的词条不存在，请重新预检");
+      const key = repairGroupKey(keeper);
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      const group = allWords.filter((word) => repairGroupKey(word) === key);
+      if (group.length < 2) continue;
+      const deleted = group.filter((word) => word.id !== keepId);
+      const merged = { ...keeper };
+      const alternateSources = Array.isArray(keeper.alternateSources) ? [...keeper.alternateSources] : [];
+
+      for (const old of deleted) {
+        if (!merged.translation && old.translation) merged.translation = old.translation;
+        if (!merged.details && old.details) merged.details = old.details;
+        if (!merged.context && old.context) merged.context = old.context;
+        if (!merged.note && old.note) merged.note = old.note;
+        if (!merged.provider && old.provider) merged.provider = old.provider;
+        if (old.pageUrl || old.context || old.pageTitle) {
+          alternateSources.push({
+            pageUrl: old.pageUrl || "",
+            pageTitle: old.pageTitle || "",
+            context: old.context || "",
+            createdAt: old.createdAt || 0
+          });
+        }
+      }
+
+      const sourceKeys = new Set();
+      merged.alternateSources = alternateSources.filter((source) => {
+        const sourceKey = [source.pageUrl, source.pageTitle, source.context, source.createdAt].join("\0");
+        if (sourceKeys.has(sourceKey)) return false;
+        sourceKeys.add(sourceKey);
+        return true;
+      }).slice(-50);
+      merged.lemma = keeper.lemma || analyzeEnglishWord(keeper.text).lemma || "";
+      merged.morphLemma = keeper.morphLemma || getInflectionalLemma(keeper.text);
+
+      keepersBefore.push({ ...keeper });
+      deletedWords.push(...deleted);
+      plans.push({ keeper: merged, deleteIds: deleted.map((word) => word.id) });
+    }
+
+    if (!plans.length) return;
+    const backupId = await db.repairBackups.add({
+      createdAt: Date.now(),
+      deletedWords,
+      keepersBefore
+    });
+    for (const plan of plans) {
+      await db.words.put(plan.keeper);
+      await db.words.bulkDelete(plan.deleteIds);
+    }
+    result = { mergedGroups: plans.length, deletedCount: deletedWords.length, backupId };
+  });
+
+  if (result.deletedCount) await notifyEntriesChanged();
+  return result;
+}
+
+async function undoLastLibraryRepair() {
+  const backup = await db.repairBackups.orderBy("createdAt").reverse().first();
+  if (!backup) throw new Error("没有可撤销的合并");
+  let restored = 0;
+  await db.transaction("rw", db.words, db.repairBackups, async () => {
+    for (const word of backup.deletedWords || []) {
+      if (await db.words.get(word.id)) throw new Error("撤销会覆盖后来新增的同 ID 记录，已停止");
+    }
+    if (backup.deletedWords?.length) await db.words.bulkPut(backup.deletedWords);
+    if (backup.keepersBefore?.length) await db.words.bulkPut(backup.keepersBefore);
+    await db.repairBackups.delete(backup.id);
+    restored = backup.deletedWords?.length || 0;
+  });
+  await notifyEntriesChanged();
+  return { restored };
 }
 
 async function getCounts() {
@@ -1812,6 +1985,26 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           status: msg?.status,
           limit: Number(msg?.limit) || 100
         });
+        sendResponse({ ok: true, ...r });
+        return;
+      }
+      if (type === "ANALYZE_LIBRARY_REPAIR") {
+        const r = await analyzeLibraryRepair();
+        sendResponse({ ok: true, ...r });
+        return;
+      }
+      if (type === "REPAIR_WORD_METADATA") {
+        const r = await repairWordMetadata();
+        sendResponse({ ok: true, ...r });
+        return;
+      }
+      if (type === "MERGE_DUPLICATE_GROUPS") {
+        const r = await mergeDuplicateGroups(msg?.keepIds);
+        sendResponse({ ok: true, ...r });
+        return;
+      }
+      if (type === "UNDO_LIBRARY_REPAIR") {
+        const r = await undoLastLibraryRepair();
         sendResponse({ ok: true, ...r });
         return;
       }

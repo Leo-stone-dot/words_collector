@@ -776,3 +776,40 @@ test("闪卡认识反馈累计复习次数并逐步从熟悉变为掌握", async
   const page = await app.visit("/after-study", "<main><p>ephemeral</p></main>");
   await expect(words(page)).toHaveCount(0);
 });
+
+test("词库修复可按词形合并重复、保留来源并撤销", async ({ app }) => {
+  const add = (text, pageUrl) => app.send({
+    type: "ADD_ENTRY", kind: "word", text, pageUrl, pageTitle: "repair-test",
+    translation: "释义 " + text, provider: "测试词库", context: "语境 " + text
+  });
+  await add("analogy", "https://example.com/analogy-1");
+  await add("analogy", "https://example.com/analogy-2");
+  await add("compound", "https://example.com/compound-1");
+  await add("compounds", "https://example.com/compound-2");
+  await add("unique", "https://example.com/unique");
+
+  await app.manager.reload();
+  await app.manager.locator("#openRepair").click();
+  await expect(app.manager.locator("#repairDialog")).toBeVisible();
+  await expect(app.manager.locator(".repair-group")).toHaveCount(2);
+
+  const compoundGroup = app.manager.locator(".repair-group", { hasText: "compound" });
+  await compoundGroup.locator("[data-repair-select]").uncheck();
+  await app.manager.locator("#repairMerge").click();
+  await expect(app.manager.locator("#confirmDialog")).toBeVisible();
+  await app.manager.locator("#confirmOk").click();
+  await expect(app.manager.locator("#repairSummary")).toContainText("发现 1 组重复");
+
+  let listed = await app.send({ type: "LIST_ENTRIES", kind: "word" });
+  expect(listed.total).toBe(4);
+  const analogy = listed.items.find((item) => item.text === "analogy");
+  expect(analogy.alternateSources).toHaveLength(1);
+
+  await app.manager.locator("#repairUndo").click();
+  await expect(app.manager.locator("#confirmDialog")).toBeVisible();
+  await app.manager.locator("#confirmOk").click();
+  await expect(app.manager.locator("#repairSummary")).toContainText("发现 2 组重复");
+  listed = await app.send({ type: "LIST_ENTRIES", kind: "word" });
+  expect(listed.total).toBe(5);
+  await expect(app.manager.locator("#repairUndo")).toBeHidden();
+});

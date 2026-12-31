@@ -500,11 +500,12 @@ $("undoBtn").addEventListener("click", async () => {
 
 // ---- Custom Confirm Dialog ----
 
-function askConfirm(title, message) {
+function askConfirm(title, message, okText = "确定删除") {
   return new Promise((resolve) => {
     const dlg = $("confirmDialog");
     $("confirmTitle").textContent = title;
     $("confirmMessage").textContent = message;
+    $("confirmOk").textContent = okText;
 
     const cleanup = (val) => {
       dlg.removeEventListener("cancel", onCancel);
@@ -1605,6 +1606,129 @@ $("vocabTestDialog").addEventListener("keydown", (e) => {
 });
 
 // ---- External sync & Hash deep-linking ----
+
+let _repairReport = null;
+
+function repairEntryHtml(item, groupIndex, isDefaultKeeper) {
+  const translation = String(item.translation || "暂无翻译").slice(0, 140);
+  const source = item.pageTitle || item.pageUrl || "无来源页面";
+  return '<label class="repair-entry">' +
+    '<input type="radio" name="repair-keep-' + groupIndex + '" data-repair-keep data-group-index="' + groupIndex +
+      '" value="' + Number(item.id) + '"' + (isDefaultKeeper ? " checked" : "") + ' />' +
+    '<span class="repair-entry-main">' +
+      '<span class="repair-entry-text">' + escapeHtml(item.text) + '</span>' +
+      '<span class="repair-entry-translation"> — ' + escapeHtml(translation) + '</span>' +
+      '<span class="repair-entry-source">' + escapeHtml(source) + ' · ' + escapeHtml(formatTime(item.createdAt)) + '</span>' +
+    '</span>' +
+  '</label>';
+}
+
+function renderRepairReport(report) {
+  _repairReport = report;
+  $("repairSummary").textContent = report.totalWords
+    ? "共检查 " + report.totalWords + " 个单词；发现 " + report.duplicateGroups.length + " 组重复，可清理 " +
+      report.redundantCount + " 条冗余记录；" + report.missingMetadata + " 条缺少词形字段。"
+    : "词库中还没有单词。";
+
+  const metadataBtn = $("repairMetadata");
+  metadataBtn.hidden = !report.missingMetadata;
+  metadataBtn.textContent = "补齐 " + report.missingMetadata + " 条词形字段";
+  $("repairUndo").hidden = !report.lastRepair;
+  if (report.lastRepair) {
+    $("repairUndo").textContent = "撤销上次合并（恢复 " + report.lastRepair.deletedCount + " 条）";
+  }
+  $("repairMerge").disabled = report.duplicateGroups.length === 0;
+
+  const groupsEl = $("repairGroups");
+  if (!report.duplicateGroups.length) {
+    groupsEl.innerHTML = '<p class="repair-intro">没有需要合并的重复词组。</p>';
+    return;
+  }
+  groupsEl.innerHTML = report.duplicateGroups.map((group, groupIndex) => {
+    const forms = group.surfaceForms.map(escapeHtml).join(" / ");
+    const kindLabel = group.exact ? "完全重复" : "单复数 / 时态等词形重复";
+    return '<section class="repair-group" data-group-index="' + groupIndex + '">' +
+      '<label class="repair-group-head">' +
+        '<input type="checkbox" data-repair-select checked />' +
+        '<span>' + forms + '</span>' +
+        '<span class="repair-group-meta">' + kindLabel + " · " + group.items.length + " 条</span>" +
+      '</label>' +
+      group.items.map((item, itemIndex) => repairEntryHtml(item, groupIndex, itemIndex === 0)).join("") +
+    '</section>';
+  }).join("");
+}
+
+async function loadRepairReport() {
+  $("repairSummary").textContent = "正在检查…";
+  $("repairGroups").innerHTML = "";
+  const res = await sendMessage({ type: "ANALYZE_LIBRARY_REPAIR" });
+  if (!res?.ok) throw new Error(res?.error || "词库检查失败");
+  renderRepairReport(res);
+}
+
+$("openRepair").addEventListener("click", async () => {
+  if (!$("repairDialog").open) $("repairDialog").showModal();
+  try {
+    await loadRepairReport();
+  } catch (error) {
+    $("repairSummary").textContent = String(error?.message || error);
+  }
+});
+
+$("repairClose").addEventListener("click", () => $("repairDialog").close());
+$("repairCloseX").addEventListener("click", () => $("repairDialog").close());
+
+$("repairMetadata").addEventListener("click", async () => {
+  const res = await sendMessage({ type: "REPAIR_WORD_METADATA" });
+  if (!res?.ok) {
+    setStatus(res?.error || "词形字段修复失败");
+    return;
+  }
+  setStatus("已补齐 " + res.repaired + " 条词形字段。");
+  await loadRepairReport();
+  await load({ reset: true });
+});
+
+$("repairMerge").addEventListener("click", async () => {
+  const keepIds = [];
+  for (const group of document.querySelectorAll(".repair-group")) {
+    if (!group.querySelector("[data-repair-select]")?.checked) continue;
+    const selected = group.querySelector("[data-repair-keep]:checked");
+    if (selected) keepIds.push(Number(selected.value));
+  }
+  if (!keepIds.length) {
+    setStatus("请至少选择一组，并指定要保留的词条。");
+    return;
+  }
+  const ok = await askConfirm(
+    "合并重复词条",
+    "将合并所选的 " + keepIds.length + " 组重复记录。系统会先保存撤销快照，被合并条目的来源和语境也会保留。",
+    "合并"
+  );
+  if (!ok) return;
+  const res = await sendMessage({ type: "MERGE_DUPLICATE_GROUPS", keepIds });
+  if (!res?.ok) {
+    setStatus(res?.error || "合并失败");
+    return;
+  }
+  setStatus("已合并 " + res.mergedGroups + " 组，清理 " + res.deletedCount + " 条重复记录。");
+  clearSelection();
+  await loadRepairReport();
+  await load({ reset: true });
+});
+
+$("repairUndo").addEventListener("click", async () => {
+  const ok = await askConfirm("撤销上次合并", "将恢复上次合并删除的词条，并还原保留条目的合并前内容。", "恢复");
+  if (!ok) return;
+  const res = await sendMessage({ type: "UNDO_LIBRARY_REPAIR" });
+  if (!res?.ok) {
+    setStatus(res?.error || "撤销失败");
+    return;
+  }
+  setStatus("已恢复 " + res.restored + " 条记录。");
+  await loadRepairReport();
+  await load({ reset: true });
+});
 
 let _encounterRefreshTimer = 0;
 

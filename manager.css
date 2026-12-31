@@ -621,6 +621,84 @@ progress::-webkit-progress-value {
   color: #9a4d0a;
 }
 
+.repair-intro {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.repair-summary {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--muted);
+}
+
+.repair-groups {
+  display: grid;
+  gap: 12px;
+  max-height: 52vh;
+  overflow: auto;
+}
+
+.repair-group {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+}
+
+.repair-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-weight: 650;
+}
+
+.repair-group-meta {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.repair-entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.repair-entry:hover {
+  background: var(--accent-soft);
+}
+
+.repair-entry-main {
+  min-width: 0;
+}
+
+.repair-entry-text {
+  font-weight: 650;
+}
+
+.repair-entry-translation,
+.repair-entry-source {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repair-footer-spacer {
+  flex: 1;
+}
+
 .learning-badge.learning-known {
   background: #ecfdf3;
   color: #067647;
@@ -1131,6 +1209,10 @@ progress::-webkit-progress-value {
 
 .modal-dialog--sm {
   width: min(400px, calc(100vw - 24px));
+}
+
+.modal-dialog--lg {
+  width: min(860px, calc(100vw - 24px));
 }
 
 .modal-dialog--study {

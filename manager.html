@@ -18,6 +18,7 @@
           <button id="openVocabTest" class="btn accent" type="button">词汇量测试</button>
           <button id="openStudy" class="btn accent" type="button">闪卡复习</button>
           <button id="openAdd" class="btn" type="button">+ 添加</button>
+          <button id="openRepair" class="btn ghost" type="button">修复词库</button>
           <button id="importBtn" class="btn ghost" type="button">导入 JSON</button>
           <input id="importFile" type="file" accept="application/json,.json" hidden />
           <button id="exportCsv" class="btn ghost" type="button">导出 CSV</button>
@@ -254,6 +255,28 @@
     </dialog>
 
     <!-- Confirm Dialog -->
+    <dialog id="repairDialog" class="modal-dialog modal-dialog--lg" aria-labelledby="repairTitle">
+      <div class="modal-card repair-card">
+        <div class="modal-head">
+          <div>
+            <h2 id="repairTitle">词库预检与修复</h2>
+            <p class="repair-intro">重复词条可按词形合并；系统会保留你选择的条目，并把其他条目的来源与语境存入备份。</p>
+          </div>
+          <button id="repairCloseX" class="icon-btn" type="button" aria-label="关闭">×</button>
+        </div>
+        <div id="repairSummary" class="repair-summary">正在检查…</div>
+        <button id="repairMetadata" class="btn ghost" type="button" hidden></button>
+        <div id="repairGroups" class="repair-groups"></div>
+        <p class="repair-intro">可疑译文不会被自动判定。关闭此窗口后，可在词库中搜索并勾选单词，再使用“批量重译选中”。</p>
+        <div class="modal-foot">
+          <button id="repairUndo" class="btn ghost" type="button" hidden>撤销上次合并</button>
+          <span class="repair-footer-spacer"></span>
+          <button id="repairClose" class="btn ghost" type="button">关闭</button>
+          <button id="repairMerge" class="btn accent" type="button">合并所选组</button>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="confirmDialog" class="modal-dialog modal-dialog--sm" aria-labelledby="confirmTitle">
       <div class="modal-card">
         <div class="modal-head">
